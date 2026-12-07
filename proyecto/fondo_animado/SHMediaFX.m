@@ -3,10 +3,94 @@
 #import <ImageIO/ImageIO.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
+#import <mach-o/dyld.h>
+#import <sys/sysctl.h>
+#import <unistd.h>
+
+#ifndef P_TRACED
+#define P_TRACED 0x00000800
+#endif
 
 static const void *kSHIsBgImgKey    = &kSHIsBgImgKey;
 static const void *kSHGifOverlayKey = &kSHGifOverlayKey;
 static const NSInteger kSHLicGifTag = 3106901;
+
+static BOOL gSHGateDismissed = NO;
+static __weak UIViewController *gSHLealVC = nil;
+
+// ---------------------------------------------------------------------------
+// Anti-Tamper / Integrity Protections (Debugger, RE tools, Bundle verify)
+// ---------------------------------------------------------------------------
+
+static BOOL SHIsDebuggerAttached(void) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
+    struct kinfo_proc info;
+    memset(&info, 0, sizeof(info));
+    size_t size = sizeof(info);
+    if (sysctl(mib, 4, &info, &size, NULL, 0) == 0) {
+        return ((info.kp_proc.p_flag & P_TRACED) != 0);
+    }
+    return NO;
+}
+
+static NSString *SHNormPath(NSString *p) {
+    NSString *s = [[p stringByStandardizingPath] lowercaseString];
+    if ([s hasPrefix:@"/private/"]) {
+        s = [s substringFromIndex:8]; // strip "/private" -> "/var/..."
+    }
+    return s;
+}
+
+static BOOL SHHasForbiddenInjectionOrTamper(void) {
+    NSString *bundlePath = SHNormPath([[NSBundle mainBundle] bundlePath]);
+    uint32_t count = _dyld_image_count();
+    BOOL foundSHLic = NO;
+    BOOL foundLeal  = NO;
+
+    const char *blocked[] = {
+        "frida", "cycript", "flexdecrypt", "libflex", "revealserver",
+        "sslkillswitch", "objection", "libcycript", "dumpdecrypted"
+    };
+    size_t blockedCount = sizeof(blocked) / sizeof(blocked[0]);
+
+    for (uint32_t i = 0; i < count; i++) {
+        const char *cname = _dyld_get_image_name(i);
+        if (!cname) continue;
+        NSString *lower = SHNormPath([NSString stringWithUTF8String:cname]);
+
+        for (size_t b = 0; b < blockedCount; b++) {
+            if (strstr([lower UTF8String], blocked[b]) != NULL) {
+                return YES;
+            }
+        }
+
+        if ([lower hasSuffix:@"/shlic.dylib"]) {
+            if (bundlePath.length > 0 && ![lower hasPrefix:bundlePath]) return YES;
+            foundSHLic = YES;
+        } else if ([lower hasSuffix:@"/lealaim.dylib"]) {
+            if (bundlePath.length > 0 && ![lower hasPrefix:bundlePath]) return YES;
+            foundLeal = YES;
+        }
+    }
+
+    if (!foundSHLic || !foundLeal) return YES;
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *resBase = [[NSBundle mainBundle] bundlePath];
+    NSArray<NSString *> *required = @[@"SHLic.dylib", @"LealAIM.dylib", @"sh_bg.gif", @"sh_valid.wav", @"sh_invalid.wav", @"sh_bgm.mp3"];
+    for (NSString *item in required) {
+        if (![fm fileExistsAtPath:[resBase stringByAppendingPathComponent:item]]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static void SHRunSecurityCheck(void) {
+    if (SHIsDebuggerAttached() || SHHasForbiddenInjectionOrTamper()) {
+        _exit(0);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // GIF Loader (ImageIO -> UIImage animatedImageWithImages)
@@ -73,6 +157,43 @@ static UIImageView *SHCreateGifView(CGRect frame) {
         iv.backgroundColor = [UIColor colorWithRed:0.04 green:0.01 blue:0.02 alpha:1.0];
     }
     return iv;
+}
+
+static void SHInstallLoginGifInView(UIView *rootView) {
+    if (!rootView) return;
+
+    // Make any opaque background subviews or gradient layers translucent so the GIF shows through
+    rootView.backgroundColor = [UIColor blackColor];
+    for (CALayer *layer in rootView.layer.sublayers) {
+        if ([layer isKindOfClass:[CAGradientLayer class]]) {
+            layer.opacity = 0.35f;
+        }
+    }
+
+    UIView *scrollView = nil;
+    for (UIView *sub in rootView.subviews) {
+        if ([sub isKindOfClass:[UIScrollView class]]) {
+            scrollView = sub;
+            sub.backgroundColor = [UIColor clearColor];
+        } else if (sub.tag != kSHLicGifTag && sub.bounds.size.width >= rootView.bounds.size.width * 0.9 &&
+                   sub.bounds.size.height >= rootView.bounds.size.height * 0.9) {
+            // Hide opaque full-screen background views added by buildBackground
+            sub.alpha = 0.30f;
+        }
+    }
+
+    UIImageView *existing = (UIImageView *)[rootView viewWithTag:kSHLicGifTag];
+    if (!existing) {
+        existing = SHCreateGifView(rootView.bounds);
+        existing.tag = kSHLicGifTag;
+        existing.alpha = 0.95f;
+        if (scrollView) {
+            [rootView insertSubview:existing belowSubview:scrollView];
+        } else {
+            [rootView insertSubview:existing atIndex:0];
+        }
+    }
+    existing.frame = rootView.bounds;
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +306,16 @@ static BOOL SHViewTreeHasGifOverlay(UIView *v) {
     return NO;
 }
 
+static void SHRevealLealVC(void) {
+    gSHGateDismissed = YES;
+    UIViewController *vc = gSHLealVC;
+    if (vc && vc.isViewLoaded) {
+        [UIView animateWithDuration:0.25 animations:^{
+            vc.view.alpha = 1.0f;
+        }];
+    }
+}
+
 @implementation UIImage (SHMediaFX)
 
 + (UIImage *)shfx_imageNamed:(NSString *)name {
@@ -247,60 +378,97 @@ static BOOL SHViewTreeHasGifOverlay(UIView *v) {
 - (void)shfx_viewDidLoad {
     [self shfx_viewDidLoad];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealVC"]) {
+    if ([clsName isEqualToString:@"SHLicenseVC"]) {
+        SHInstallLoginGifInView(self.view);
+    } else if ([clsName isEqualToString:@"LealVC"]) {
+        gSHLealVC = self;
         if (![self.view viewWithTag:kSHLicGifTag] && !SHViewTreeHasGifOverlay(self.view)) {
             UIImageView *bg = SHCreateGifView(self.view.bounds);
             bg.tag = kSHLicGifTag;
-            bg.alpha = 0.85f;
+            bg.alpha = 0.90f;
             [self.view insertSubview:bg atIndex:0];
+        }
+        // Prevent flashing LealVC before SHLicenseVC appears when no saved key exists
+        NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:@"SHR_LICENSE_KEY"];
+        if (!gSHGateDismissed && savedKey.length == 0) {
+            self.view.alpha = 0.0f;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (!gSHGateDismissed && [[NSUserDefaults standardUserDefaults] stringForKey:@"SHR_LICENSE_KEY"].length > 0) {
+                    SHRevealLealVC();
+                }
+            });
         }
     }
 }
 
 - (void)shfx_viewDidLayoutSubviews {
     [self shfx_viewDidLayoutSubviews];
-    UIView *bg = [self.view viewWithTag:kSHLicGifTag];
-    if (bg) {
-        bg.frame = self.view.bounds;
+    NSString *clsName = NSStringFromClass([self class]);
+    if ([clsName isEqualToString:@"SHLicenseVC"]) {
+        SHInstallLoginGifInView(self.view);
+    } else {
+        UIView *bg = [self.view viewWithTag:kSHLicGifTag];
+        if (bg) {
+            bg.frame = self.view.bounds;
+        }
     }
 }
 
 @end
 
-static void SHHookLicenseAudio(void) {
-    static BOOL didHookStatus = NO;
+static void SHHookLicenseClasses(void) {
+    static BOOL didHookStatus  = NO;
     static BOOL didHookDismiss = NO;
+    static BOOL didHookPresent = NO;
 
-    if (!didHookStatus) {
-        Class licVC = NSClassFromString(@"SHLicenseVC");
-        if (licVC) {
-            SEL sel = NSSelectorFromString(@"setStatus:color:");
-            Method m = class_getInstanceMethod(licVC, sel);
-            if (m) {
-                didHookStatus = YES;
-                void (*origSetStatus)(id, SEL, NSString *, UIColor *) =
-                    (void (*)(id, SEL, NSString *, UIColor *))method_getImplementation(m);
-                IMP imp = imp_implementationWithBlock(^(id selfObj, NSString *text, UIColor *color) {
-                    if (origSetStatus) origSetStatus(selfObj, sel, text, color);
-                    if (color && text.length > 0) {
-                        CGFloat r = 0, g = 0, b = 0, a = 0;
-                        if ([color getRed:&r green:&g blue:&b alpha:&a]) {
-                            if (g > 0.65 && r < 0.55) {
-                                [[SHAudioFX shared] playValid];
-                            } else if (r > 0.65 && g < 0.65) {
-                                [[SHAudioFX shared] playInvalid];
-                            }
+    Class licVC = NSClassFromString(@"SHLicenseVC");
+    if (licVC && !didHookStatus) {
+        SEL sel = NSSelectorFromString(@"setStatus:color:");
+        Method m = class_getInstanceMethod(licVC, sel);
+        if (m) {
+            didHookStatus = YES;
+            void (*origSetStatus)(id, SEL, NSString *, UIColor *) =
+                (void (*)(id, SEL, NSString *, UIColor *))method_getImplementation(m);
+            IMP imp = imp_implementationWithBlock(^(id selfObj, NSString *text, UIColor *color) {
+                if (origSetStatus) origSetStatus(selfObj, sel, text, color);
+                if (color && text.length > 0) {
+                    CGFloat r = 0, g = 0, b = 0, a = 0;
+                    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+                        if (g > 0.65 && r < 0.55) {
+                            [[SHAudioFX shared] playValid];
+                        } else if (r > 0.65 && g < 0.65) {
+                            [[SHAudioFX shared] playInvalid];
                         }
                     }
-                });
-                method_setImplementation(m, imp);
-            }
+                }
+            });
+            method_setImplementation(m, imp);
         }
     }
 
-    if (!didHookDismiss) {
-        Class gateCls = NSClassFromString(@"SHGate");
-        if (gateCls) {
+    Class gateCls = NSClassFromString(@"SHGate");
+    if (gateCls) {
+        if (!didHookPresent) {
+            SEL psel = NSSelectorFromString(@"presentGateWithScene:");
+            Method pm = class_getInstanceMethod(gateCls, psel);
+            if (pm) {
+                didHookPresent = YES;
+                void (*origPresent)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(pm);
+                IMP pimp = imp_implementationWithBlock(^(id selfObj, id scene) {
+                    if (origPresent) origPresent(selfObj, psel, scene);
+                    if ([selfObj respondsToSelector:NSSelectorFromString(@"gateVC")]) {
+                        id vc = [selfObj valueForKey:@"gateVC"];
+                        if ([vc isKindOfClass:[UIViewController class]] && ((UIViewController *)vc).isViewLoaded) {
+                            SHInstallLoginGifInView(((UIViewController *)vc).view);
+                        }
+                    }
+                });
+                method_setImplementation(pm, pimp);
+            }
+        }
+
+        if (!didHookDismiss) {
             SEL dsel = NSSelectorFromString(@"dismiss");
             Method dm = class_getInstanceMethod(gateCls, dsel);
             if (dm) {
@@ -308,6 +476,7 @@ static void SHHookLicenseAudio(void) {
                 void (*origDismiss)(id, SEL) = (void (*)(id, SEL))method_getImplementation(dm);
                 IMP dimp = imp_implementationWithBlock(^(id selfObj) {
                     [[SHAudioFX shared] playValid];
+                    SHRevealLealVC();
                     if (origDismiss) origDismiss(selfObj, dsel);
                 });
                 method_setImplementation(dm, dimp);
@@ -324,6 +493,8 @@ static void SHHookLicenseAudio(void) {
 + (void)load {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        SHRunSecurityCheck();
+
         SHSwizzleClass([UIImage class], @selector(imageNamed:), @selector(shfx_imageNamed:));
         SHSwizzleClass([UIImage class], @selector(imageNamed:inBundle:compatibleWithTraitCollection:),
                        @selector(shfx_imageNamed:inBundle:compatibleWithTraitCollection:));
@@ -333,13 +504,14 @@ static void SHHookLicenseAudio(void) {
         SHSwizzleInstance([UIViewController class], @selector(viewDidLoad), @selector(shfx_viewDidLoad));
         SHSwizzleInstance([UIViewController class], @selector(viewDidLayoutSubviews), @selector(shfx_viewDidLayoutSubviews));
 
-        SHHookLicenseAudio();
+        SHHookLicenseClasses();
 
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
                                                           object:nil
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(__unused NSNotification *note) {
-            SHHookLicenseAudio();
+            SHRunSecurityCheck();
+            SHHookLicenseClasses();
             [[SHAudioFX shared] startBGM];
         }];
 
@@ -347,6 +519,7 @@ static void SHHookLicenseAudio(void) {
                                                           object:nil
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(__unused NSNotification *note) {
+            SHRunSecurityCheck();
             [[SHAudioFX shared] startBGM];
         }];
     });
