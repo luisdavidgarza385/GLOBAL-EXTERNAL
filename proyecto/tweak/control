@@ -1,0 +1,9 @@
+Package: com.starhacks.licbypass
+Name: STAR HACKS License Bypass
+Version: 1.0
+Architecture: iphoneos-arm
+Description: Salta las dos pantallas de licencia (SHLic/KeyAuth y LealAIM/Verdict).
+Maintainer: STAR HACKS
+Author: STAR HACKS
+Section: Tweaks
+Depends: mobilesubstrate

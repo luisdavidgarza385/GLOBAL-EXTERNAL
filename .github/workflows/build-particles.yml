@@ -1,0 +1,62 @@
+name: Build Particle Background IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'proyecto/fondo_animado/**'
+      - 'IPA_LISTO/**'
+      - '.github/workflows/build-particles.yml'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Theos and dependencies
+        run: |
+          brew install ldid dpkg xz
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          curl -fsSL https://github.com/theos/sdks/archive/master.tar.gz | tar -xz -C "$HOME/theos/sdks" --strip-components=1
+
+      - name: Build insert_dylib
+        run: |
+          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
+          clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib_bin
+
+      - name: Compile SHParticleBg.dylib
+        env:
+          THEOS: ${{ env.HOME }}/theos
+        run: |
+          cd proyecto/fondo_animado
+          make package FINALPACKAGE=1
+          DYLIB_PATH=$(find .theos/obj -name 'SHParticleBg.dylib' | head -n 1)
+          test -n "$DYLIB_PATH"
+          cp "$DYLIB_PATH" /tmp/SHParticleBg.dylib
+          ldid -S /tmp/SHParticleBg.dylib
+
+      - name: Inject SHParticleBg.dylib and SicksBills.jpg into IPA
+        run: |
+          mkdir -p /tmp/ipa_work
+          unzip -q IPA_LISTO/STAR_HACKS_v4_STARHACKS.ipa -d /tmp/ipa_work
+          APP_DIR=$(find /tmp/ipa_work/Payload -maxdepth 1 -name '*.app' | head -n 1)
+          cp /tmp/SHParticleBg.dylib "$APP_DIR/SHParticleBg.dylib"
+          cp proyecto/fondo_animado/SicksBills.jpg "$APP_DIR/SicksBills.jpg"
+          BIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_DIR/Info.plist")
+          ldid -e "$APP_DIR/$BIN_NAME" > /tmp/ent.plist 2>/dev/null || true
+          /tmp/insert_dylib_bin --inplace --all-yes "@executable_path/SHParticleBg.dylib" "$APP_DIR/$BIN_NAME"
+          if [ -s /tmp/ent.plist ]; then
+            ldid -S/tmp/ent.plist "$APP_DIR/$BIN_NAME"
+          else
+            ldid -S "$APP_DIR/$BIN_NAME"
+          fi
+          python3 proyecto/build_ipa.py /tmp/ipa_work/Payload STAR_HACKS_v4_PARTICLES_ANIMADO.ipa
+
+      - name: Upload animated IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: STAR_HACKS_v4_PARTICLES_ANIMADO
+          path: STAR_HACKS_v4_PARTICLES_ANIMADO.ipa

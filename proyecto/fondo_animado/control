@@ -1,0 +1,9 @@
+Package: com.starhacks.particlebg
+Name: STAR HACKS Particle Background
+Version: 1.0
+Architecture: iphoneos-arm
+Description: Fondo animado de particulas rojas conectadas en red.
+Maintainer: STAR HACKS
+Author: STAR HACKS
+Section: Tweaks
+Depends: mobilesubstrate
