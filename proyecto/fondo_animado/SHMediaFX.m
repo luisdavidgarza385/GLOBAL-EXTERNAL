@@ -2,10 +2,18 @@
 #import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
 #import <AVFoundation/AVFoundation.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
 #import <mach-o/dyld.h>
+#import <mach-o/getsect.h>
+#import <dlfcn.h>
 #import <sys/sysctl.h>
+#import <stdlib.h>
 #import <unistd.h>
+
+#if __has_include("sh_hashes.h")
+#import "sh_hashes.h"
+#endif
 
 #ifndef P_TRACED
 #define P_TRACED 0x00000800
@@ -23,13 +31,25 @@ static NSString *const kSHKeyActAtDefaultsKey  = @"SHFX_KEY_ACT_AT";
 
 static BOOL gSHGateDismissed = NO;
 static BOOL gSHGateShowing   = NO;
+static BOOL gSHBootReady     = NO;
 static __weak UIViewController *gSHLealHost = nil;
 static __weak UIViewController *gSHLealVC   = nil;
 static __weak UIViewController *gSHLicVC    = nil;
 
 // ---------------------------------------------------------------------------
-// Anti-Tamper / Integrity Protections (Debugger, RE tools, Bundle verify)
+// Hardened Anti-Tamper / Anti-RE / Integrity Protections
 // ---------------------------------------------------------------------------
+
+static void SHApplyAntiDebugTrap(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        typedef int (*sh_ptrace_fn)(int, pid_t, void *, int);
+        sh_ptrace_fn pfn = (sh_ptrace_fn)dlsym(RTLD_DEFAULT, "ptrace");
+        if (pfn) {
+            pfn(31 /* PT_DENY_ATTACH */, 0, NULL, 0);
+        }
+    });
+}
 
 static BOOL SHIsDebuggerAttached(void) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
@@ -50,15 +70,80 @@ static NSString *SHNormPath(NSString *p) {
     return s;
 }
 
+static BOOL SHVerifyImageTextSHA256(const struct mach_header *mh, const uint8_t *expectedXor, uint8_t mask) {
+    if (!mh || mh->magic != MH_MAGIC_64) return NO;
+    unsigned long secSize = 0;
+    uint8_t *secPtr = getsectiondata((const struct mach_header_64 *)mh, "__TEXT", "__text", &secSize);
+    if (!secPtr || secSize == 0) return NO;
+
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(secPtr, (CC_LONG)secSize, digest);
+
+    uint8_t diff = 0;
+    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        uint8_t want = expectedXor[i] ^ mask;
+        diff |= (digest[i] ^ want);
+    }
+    return (diff == 0);
+}
+
+static BOOL SHIMPBelongsToBundle(IMP imp, NSString *bundlePath, NSArray<NSString *> *allowedSuffixes) {
+    if (!imp) return NO;
+    Dl_info dli;
+    memset(&dli, 0, sizeof(dli));
+    if (dladdr((const void *)imp, &dli) == 0 || !dli.dli_fname) return NO;
+    NSString *path = SHNormPath([NSString stringWithUTF8String:dli.dli_fname]);
+    if (bundlePath.length > 0 && ![path hasPrefix:bundlePath]) return NO;
+    for (NSString *suf in allowedSuffixes) {
+        if ([path hasSuffix:suf]) return YES;
+    }
+    return NO;
+}
+
+static BOOL SHVerifyInfoPlistIntegrity(void) {
+#ifdef SH_HAVE_GEN_HASHES
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    NSString *owner = [info[@"SHKeyAuthOwnerID"] description] ?: @"";
+    NSString *url   = [[info[@"SHKeyAuthURL"] description] lowercaseString] ?: @"";
+    NSString *name  = [info[@"CFBundleDisplayName"] description] ?: @"";
+    NSString *wa    = [info[@"SHWhatsApp"] description] ?: @"";
+    NSString *dc    = [info[@"SHDiscord"] description] ?: @"";
+
+    NSString *combined = [NSString stringWithFormat:@"%@|%@|%@|%@|%@", owner, url, name, wa, dc];
+    NSData *utf8 = [combined dataUsingEncoding:NSUTF8StringEncoding];
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(utf8.bytes, (CC_LONG)utf8.length, digest);
+
+    uint8_t diff = 0;
+    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        diff |= (digest[i] ^ (SH_PLIST_SHA_XOR[i] ^ SH_XOR_MASK));
+    }
+    return (diff == 0);
+#else
+    return YES;
+#endif
+}
+
 static BOOL SHHasForbiddenInjectionOrTamper(void) {
+    const char *envInsert = getenv("DYLD_INSERT_LIBRARIES");
+    if (envInsert && envInsert[0] != '\0') {
+        return YES;
+    }
+
     NSString *bundlePath = SHNormPath([[NSBundle mainBundle] bundlePath]);
     uint32_t count = _dyld_image_count();
     BOOL foundSHLic = NO;
     BOOL foundLeal  = NO;
+    BOOL foundMedia = NO;
+    const struct mach_header *shlicHdr = NULL;
+    const struct mach_header *lealHdr  = NULL;
 
     const char *blocked[] = {
         "frida", "cycript", "flexdecrypt", "libflex", "revealserver",
-        "sslkillswitch", "objection", "libcycript", "dumpdecrypted"
+        "sslkillswitch", "objection", "libcycript", "dumpdecrypted",
+        "cydiasubstrate", "mobilesubstrate", "libhooker", "ellekit",
+        "substitute", "tweakinject", "igamegod", "satella", "localiap",
+        "cracker", "clutch"
     };
     size_t blockedCount = sizeof(blocked) / sizeof(blocked[0]);
 
@@ -66,9 +151,10 @@ static BOOL SHHasForbiddenInjectionOrTamper(void) {
         const char *cname = _dyld_get_image_name(i);
         if (!cname) continue;
         NSString *lower = SHNormPath([NSString stringWithUTF8String:cname]);
+        NSString *fname = [lower lastPathComponent];
 
         for (size_t b = 0; b < blockedCount; b++) {
-            if (strstr([lower UTF8String], blocked[b]) != NULL) {
+            if (strstr([fname UTF8String], blocked[b]) != NULL) {
                 return YES;
             }
         }
@@ -76,17 +162,60 @@ static BOOL SHHasForbiddenInjectionOrTamper(void) {
         if ([lower hasSuffix:@"/shlic.dylib"]) {
             if (bundlePath.length > 0 && ![lower hasPrefix:bundlePath]) return YES;
             foundSHLic = YES;
+            shlicHdr = _dyld_get_image_header(i);
         } else if ([lower hasSuffix:@"/lealaim.dylib"]) {
             if (bundlePath.length > 0 && ![lower hasPrefix:bundlePath]) return YES;
             foundLeal = YES;
+            lealHdr = _dyld_get_image_header(i);
+        } else if ([lower hasSuffix:@"/shmediafx.dylib"]) {
+            if (bundlePath.length > 0 && ![lower hasPrefix:bundlePath]) return YES;
+            foundMedia = YES;
         }
     }
 
-    if (!foundSHLic || !foundLeal) return YES;
+    if (!foundSHLic || !foundLeal || !foundMedia) return YES;
+
+#ifdef SH_HAVE_GEN_HASHES
+    if (!SHVerifyImageTextSHA256(shlicHdr, SH_SHLIC_SHA_XOR, SH_XOR_MASK)) return YES;
+    if (!SHVerifyImageTextSHA256(lealHdr,  SH_LEAL_SHA_XOR,  SH_XOR_MASK)) return YES;
+#endif
+    if (!SHVerifyInfoPlistIntegrity()) return YES;
+
+    // Verify critical auth & UI methods have not been hijacked by external cracking tweaks
+    if (gSHBootReady) {
+        NSArray<NSString *> *trusted = @[@"/shlic.dylib", @"/lealaim.dylib", @"/shmediafx.dylib"];
+        Class keyAuthCls = NSClassFromString(@"SHKeyAuth");
+        if (keyAuthCls) {
+            Method km = class_getClassMethod(keyAuthCls, NSSelectorFromString(@"validateKey:message:"));
+            if (km && !SHIMPBelongsToBundle(method_getImplementation(km), bundlePath, @[@"/shlic.dylib"])) {
+                return YES;
+            }
+        }
+        Class gateCls = NSClassFromString(@"SHGate");
+        if (gateCls) {
+            Method dm = class_getInstanceMethod(gateCls, NSSelectorFromString(@"dismiss"));
+            if (dm && !SHIMPBelongsToBundle(method_getImplementation(dm), bundlePath, trusted)) {
+                return YES;
+            }
+        }
+        Class vcCls = NSClassFromString(@"UIViewController");
+        if (vcCls) {
+            Method vm = class_getInstanceMethod(vcCls, @selector(viewDidLoad));
+            if (vm && !SHIMPBelongsToBundle(method_getImplementation(vm), bundlePath, trusted)) {
+                Dl_info dli;
+                if (dladdr((const void *)method_getImplementation(vm), &dli) && dli.dli_fname) {
+                    NSString *p = SHNormPath([NSString stringWithUTF8String:dli.dli_fname]);
+                    if (![p hasPrefix:@"/system/"] && ![p hasPrefix:@"/usr/lib/"] && ![p hasPrefix:bundlePath]) {
+                        return YES;
+                    }
+                }
+            }
+        }
+    }
 
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *resBase = [[NSBundle mainBundle] bundlePath];
-    NSArray<NSString *> *required = @[@"SHLic.dylib", @"LealAIM.dylib", @"sh_bg.gif", @"sh_valid.wav", @"sh_invalid.wav", @"sh_bgm.mp3"];
+    NSArray<NSString *> *required = @[@"SHLic.dylib", @"LealAIM.dylib", @"SHMediaFX.dylib", @"sh_bg.gif", @"sh_valid.wav", @"sh_invalid.wav", @"sh_bgm.mp3"];
     for (NSString *item in required) {
         if (![fm fileExistsAtPath:[resBase stringByAppendingPathComponent:item]]) {
             return YES;
@@ -96,9 +225,27 @@ static BOOL SHHasForbiddenInjectionOrTamper(void) {
 }
 
 static void SHRunSecurityCheck(void) {
+    SHApplyAntiDebugTrap();
     if (SHIsDebuggerAttached() || SHHasForbiddenInjectionOrTamper()) {
         _exit(0);
     }
+}
+
+static void SHStartSecurityWatchdog(void) {
+    static dispatch_source_t timer = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_queue_t q = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0);
+        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        if (timer) {
+            dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                                      (uint64_t)(8.0 * NSEC_PER_SEC), (uint64_t)(2.0 * NSEC_PER_SEC));
+            dispatch_source_set_event_handler(timer, ^{
+                SHRunSecurityCheck();
+            });
+            dispatch_resume(timer);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1009,6 +1156,8 @@ static void SHHookLicenseClasses(void) {
         SHSwizzleInstance([UIViewController class], @selector(viewDidLayoutSubviews), @selector(shfx_viewDidLayoutSubviews));
 
         SHHookLicenseClasses();
+        gSHBootReady = YES;
+        SHStartSecurityWatchdog();
 
         if (SHActiveLicenseKey().length > 0) {
             SHRecordAuthEvent(@"SESSION", SHActiveLicenseKey());
@@ -1020,6 +1169,8 @@ static void SHHookLicenseClasses(void) {
                                                       usingBlock:^(__unused NSNotification *note) {
             SHRunSecurityCheck();
             SHHookLicenseClasses();
+        gSHBootReady = YES;
+        SHStartSecurityWatchdog();
             [[SHAudioFX shared] startBGM];
         }];
 
