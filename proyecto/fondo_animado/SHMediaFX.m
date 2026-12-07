@@ -34,11 +34,13 @@ static UIImage *SHLoadAnimatedGif(void) {
             double delay = 0.08;
             CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, i, NULL);
             if (props) {
-                CFDictionaryRef gifDict = CFDictionaryGetValue(props, kCGImagePropertyGIFDictionary);
+                CFDictionaryRef gifDict = (CFDictionaryRef)CFDictionaryGetValue(props, kCGImagePropertyGIFDictionary);
                 if (gifDict) {
-                    NSNumber *num = (__bridge NSNumber *)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFUnclampedDelayTime);
+                    CFNumberRef numRef = (CFNumberRef)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFUnclampedDelayTime);
+                    NSNumber *num = (__bridge NSNumber *)numRef;
                     if (!num || num.doubleValue <= 0.01) {
-                        num = (__bridge NSNumber *)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFDelayTime);
+                        numRef = (CFNumberRef)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFDelayTime);
+                        num = (__bridge NSNumber *)numRef;
                     }
                     if (num && num.doubleValue > 0.01) {
                         delay = num.doubleValue;

@@ -24,14 +24,22 @@ jobs:
 
       - name: Compile SHMediaFX.dylib with Xcode clang
         run: |
+          if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+            XCODE_DEV=$(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -V | tail -n 1)
+            if [ -n "$XCODE_DEV" ]; then
+              export DEVELOPER_DIR="$XCODE_DEV"
+            fi
+          fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          xcrun --sdk iphoneos --show-sdk-path
           xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc \
             -miphoneos-version-min=15.0 \
             -install_name "@executable_path/SHMediaFX.dylib" \
-            -framework Foundation -framework UIKit -framework QuartzCore \
-            -framework ImageIO -framework AVFoundation \
+            -framework Foundation -framework UIKit -framework CoreGraphics \
+            -framework QuartzCore -framework ImageIO -framework AVFoundation \
             proyecto/fondo_animado/SHMediaFX.m \
             -o /tmp/SHMediaFX.dylib
-          ldid -S /tmp/SHMediaFX.dylib
+          ldid -S /tmp/SHMediaFX.dylib || codesign -f -s - /tmp/SHMediaFX.dylib
 
       - name: Bundle assets and inject SHMediaFX.dylib into IPA
         run: |
