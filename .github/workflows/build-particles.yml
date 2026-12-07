@@ -9,6 +9,9 @@ on:
       - 'IPA_LISTO/**'
       - '.github/workflows/build-particles.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     runs-on: macos-latest
@@ -66,3 +69,15 @@ jobs:
         with:
           name: STAR_HACKS_v4_MEDIA
           path: STAR_HACKS_v4_MEDIA.ipa
+
+      - name: Publish direct IPA download release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v4-media >/dev/null 2>&1; then
+            gh release upload v4-media STAR_HACKS_v4_MEDIA.ipa --clobber
+          else
+            gh release create v4-media STAR_HACKS_v4_MEDIA.ipa \
+              --title "STAR HACKS v4 Media" \
+              --notes "Latest automated build (${{ github.sha }})"
+          fi
