@@ -4,3 +4,5 @@ __pycache__/
 Thumbs.db
 *.deb
 .theos/
+web_panel/
+.vercel/

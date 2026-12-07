@@ -25,15 +25,14 @@ jobs:
           git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
           clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib_bin
 
-      - name: Unpack base IPA and generate integrity hashes
+      - name: Unpack base IPA
         run: |
           mkdir -p /tmp/ipa_work
           unzip -q IPA_LISTO/STAR_HACKS_v4_STARHACKS.ipa -d /tmp/ipa_work
           APP_DIR=$(find /tmp/ipa_work/Payload -maxdepth 1 -name '*.app' | head -n 1)
           echo "APP_DIR=$APP_DIR" >> $GITHUB_ENV
-          python3 proyecto/fondo_animado/gen_hashes.py "$APP_DIR" /tmp/sh_hashes.h
 
-      - name: Compile SHMediaFX.dylib with Xcode clang (hardened)
+      - name: Compile SHMediaFX.dylib with Xcode clang (ESign-safe)
         run: |
           if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
             XCODE_DEV=$(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -V | tail -n 1)
@@ -44,7 +43,7 @@ jobs:
           echo "DEVELOPER_DIR=$DEVELOPER_DIR"
           xcrun --sdk iphoneos --show-sdk-path
           xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc \
-            -O2 -fvisibility=hidden -I/tmp \
+            -O2 -fvisibility=hidden \
             -miphoneos-version-min=15.0 \
             -install_name "@executable_path/SHMediaFX.dylib" \
             -framework Foundation -framework UIKit -framework CoreGraphics \
@@ -57,6 +56,7 @@ jobs:
       - name: Bundle assets and inject SHMediaFX.dylib into IPA
         run: |
           cp /tmp/SHMediaFX.dylib "$APP_DIR/SHMediaFX.dylib"
+          chmod 755 "$APP_DIR/SHMediaFX.dylib"
           cp proyecto/fondo_animado/assets/sh_bg.gif "$APP_DIR/sh_bg.gif"
           cp proyecto/fondo_animado/assets/sh_valid.wav "$APP_DIR/sh_valid.wav"
           cp proyecto/fondo_animado/assets/sh_invalid.wav "$APP_DIR/sh_invalid.wav"
