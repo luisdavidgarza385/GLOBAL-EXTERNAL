@@ -1,4 +1,4 @@
-name: Build Particle Background IPA
+name: Build STAR HACKS Media IPA
 
 on:
   workflow_dispatch:
@@ -16,47 +16,45 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Theos and dependencies
+      - name: Install ldid and build insert_dylib
         run: |
-          brew install ldid dpkg xz
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-          curl -fsSL https://github.com/theos/sdks/archive/master.tar.gz | tar -xz -C "$HOME/theos/sdks" --strip-components=1
-
-      - name: Build insert_dylib
-        run: |
+          brew install ldid
           git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
           clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib_bin
 
-      - name: Compile SHParticleBg.dylib
-        env:
-          THEOS: ${{ env.HOME }}/theos
+      - name: Compile SHMediaFX.dylib with Xcode clang
         run: |
-          cd proyecto/fondo_animado
-          make package FINALPACKAGE=1
-          DYLIB_PATH=$(find .theos/obj -name 'SHParticleBg.dylib' | head -n 1)
-          test -n "$DYLIB_PATH"
-          cp "$DYLIB_PATH" /tmp/SHParticleBg.dylib
-          ldid -S /tmp/SHParticleBg.dylib
+          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc \
+            -miphoneos-version-min=15.0 \
+            -install_name "@executable_path/SHMediaFX.dylib" \
+            -framework Foundation -framework UIKit -framework QuartzCore \
+            -framework ImageIO -framework AVFoundation \
+            proyecto/fondo_animado/SHMediaFX.m \
+            -o /tmp/SHMediaFX.dylib
+          ldid -S /tmp/SHMediaFX.dylib
 
-      - name: Inject SHParticleBg.dylib and SicksBills.jpg into IPA
+      - name: Bundle assets and inject SHMediaFX.dylib into IPA
         run: |
           mkdir -p /tmp/ipa_work
           unzip -q IPA_LISTO/STAR_HACKS_v4_STARHACKS.ipa -d /tmp/ipa_work
           APP_DIR=$(find /tmp/ipa_work/Payload -maxdepth 1 -name '*.app' | head -n 1)
-          cp /tmp/SHParticleBg.dylib "$APP_DIR/SHParticleBg.dylib"
-          cp proyecto/fondo_animado/SicksBills.jpg "$APP_DIR/SicksBills.jpg"
+          cp /tmp/SHMediaFX.dylib "$APP_DIR/SHMediaFX.dylib"
+          cp proyecto/fondo_animado/assets/sh_bg.gif "$APP_DIR/sh_bg.gif"
+          cp proyecto/fondo_animado/assets/sh_valid.wav "$APP_DIR/sh_valid.wav"
+          cp proyecto/fondo_animado/assets/sh_invalid.wav "$APP_DIR/sh_invalid.wav"
+          cp proyecto/fondo_animado/assets/sh_bgm.mp3 "$APP_DIR/sh_bgm.mp3"
           BIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_DIR/Info.plist")
           ldid -e "$APP_DIR/$BIN_NAME" > /tmp/ent.plist 2>/dev/null || true
-          /tmp/insert_dylib_bin --inplace --all-yes "@executable_path/SHParticleBg.dylib" "$APP_DIR/$BIN_NAME"
+          /tmp/insert_dylib_bin --inplace --all-yes "@executable_path/SHMediaFX.dylib" "$APP_DIR/$BIN_NAME"
           if [ -s /tmp/ent.plist ]; then
             ldid -S/tmp/ent.plist "$APP_DIR/$BIN_NAME"
           else
             ldid -S "$APP_DIR/$BIN_NAME"
           fi
-          python3 proyecto/build_ipa.py /tmp/ipa_work/Payload STAR_HACKS_v4_PARTICLES_ANIMADO.ipa
+          python3 proyecto/build_ipa.py /tmp/ipa_work/Payload STAR_HACKS_v4_MEDIA.ipa
 
-      - name: Upload animated IPA artifact
+      - name: Upload built IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: STAR_HACKS_v4_PARTICLES_ANIMADO
-          path: STAR_HACKS_v4_PARTICLES_ANIMADO.ipa
+          name: STAR_HACKS_v4_MEDIA
+          path: STAR_HACKS_v4_MEDIA.ipa
