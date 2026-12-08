@@ -37,6 +37,8 @@ static __weak UIViewController *gSHLealVC   = nil;
 static __weak UIViewController *gSHLicVC    = nil;
 static __weak UIViewController *gSHLealSet  = nil;
 
+static NSString *SHBackgroundMode(void);
+static BOOL SHIsFeatureEnabled(NSString *featureId);
 static void SHRefreshAllActiveUI(void);
 static void SHApplyRemoteFeaturesToLealVC(UIViewController *vc);
 static void SHInjectAjustesIntoVC(UIViewController *vc);
@@ -1313,7 +1315,7 @@ static void SHRevealMainApp(void) {
 
 @end
 
-static NSNumber *SHVerifyWithVercelPanel(NSString *rawKey, NSString **outMsg, BOOL *outFound) {
+static NSNumber *SHVerifyWithVercelPanel(NSString *rawKey, NSString * __autoreleasing *outMsg, BOOL *outFound) {
     if (outFound) *outFound = NO;
     if (![rawKey isKindOfClass:[NSString class]]) return nil;
 
@@ -1426,7 +1428,7 @@ static void SHHookLicenseClasses(void) {
             BOOL (*origValidate)(id, SEL, NSString *, NSString * __autoreleasing *) =
                 (BOOL (*)(id, SEL, NSString *, NSString * __autoreleasing *))method_getImplementation(km);
             IMP kimp = imp_implementationWithBlock(^BOOL(id selfObj, NSString *key, NSString * __autoreleasing *outMsg) {
-                NSString *panelMsg = nil;
+                NSString * __autoreleasing panelMsg = nil;
                 BOOL foundInPanel = NO;
                 NSNumber *panelValid = SHVerifyWithVercelPanel(key, &panelMsg, &foundInPanel);
                 if (foundInPanel && panelValid != nil) {
