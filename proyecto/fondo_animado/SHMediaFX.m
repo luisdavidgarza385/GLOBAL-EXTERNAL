@@ -383,10 +383,11 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
                     l.opacity = 0.14f;
                 }
             }
-            if (isLoginScreen &&
+            if ([sub isKindOfClass:[UIImageView class]] &&
+                !objc_getAssociatedObject(sub, kSHLogoMarkKey) &&
                 sub.bounds.size.width >= rootView.bounds.size.width * 0.85 &&
                 sub.bounds.size.height >= rootView.bounds.size.height * 0.85) {
-                sub.alpha = (isCyber || isObsidian) ? 0.12f : 0.16f;
+                sub.alpha = gifAllowed ? 0.05f : ((isCyber || isObsidian) ? 0.12f : 0.16f);
             }
         }
     }
@@ -1555,8 +1556,11 @@ static BOOL SHViewTreeHasGifOverlay(UIView *v) {
 
 static BOOL SHShouldHideMainInterface(void) {
     if (gSHGateDismissed) return NO;
-    if (gSHGateShowing) return YES;
-    return (SHActiveLicenseKey().length == 0);
+    UIViewController *lic = gSHLicVC;
+    if (lic && lic.isViewLoaded && lic.view.window && !lic.view.window.hidden && lic.view.window.alpha > 0.05f) {
+        return YES;
+    }
+    return NO;
 }
 
 static void SHApplyMainHiddenState(UIViewController *vc) {
@@ -2113,6 +2117,22 @@ static void SHHookLicenseClasses(void) {
                 SHRecordAuthEvent(@"SESSION", SHActiveLicenseKey());
             }
             [[SHAudioFX shared] startBGM];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                Class gCls = NSClassFromString(@"SHGate");
+                if (gCls && !gSHGateDismissed && !gSHLicVC) {
+                    Method sm = class_getClassMethod(gCls, NSSelectorFromString(@"shared"));
+                    if (sm) {
+                        id (*fnShared)(id, SEL) = (id (*)(id, SEL))method_getImplementation(sm);
+                        id gate = fnShared((id)gCls, NSSelectorFromString(@"shared"));
+                        Method tm = gate ? class_getInstanceMethod(gCls, NSSelectorFromString(@"start")) : NULL;
+                        if (gate && tm) {
+                            void (*fnStart)(id, SEL) = (void (*)(id, SEL))method_getImplementation(tm);
+                            fnStart(gate, NSSelectorFromString(@"start"));
+                        }
+                    }
+                }
+            });
         }];
 
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification
