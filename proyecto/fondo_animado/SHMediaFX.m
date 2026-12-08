@@ -2472,6 +2472,7 @@ static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasi
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString * __autoreleasing msg = nil;
         BOOL ok = SHValidateLicenseKeyCombined(key, &msg);
+        NSString *finalMsg = [msg copy];
         dispatch_async(dispatch_get_main_queue(), ^{
             [self.spinner stopAnimating];
             self.activateBtn.enabled = YES;
@@ -2481,7 +2482,7 @@ static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasi
                 [[SHAudioFX shared] playValid];
                 SHRecordAuthEvent(@"OK", key);
                 self.statusLabel.textColor = [UIColor systemGreenColor];
-                self.statusLabel.text = msg.length ? msg : @"Licencia activada.";
+                self.statusLabel.text = finalMsg.length ? finalMsg : @"Licencia activada.";
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
                     gSHEmergencyWin.hidden = YES;
@@ -2501,7 +2502,7 @@ static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasi
                 [[SHAudioFX shared] playInvalid];
                 SHRecordAuthEvent(@"FAIL", key);
                 self.statusLabel.textColor = [UIColor systemRedColor];
-                self.statusLabel.text = msg.length ? msg : @"Licencia no válida.";
+                self.statusLabel.text = finalMsg.length ? finalMsg : @"Licencia no válida.";
             }
         });
     });
@@ -2511,10 +2512,10 @@ static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasi
 
 static void SHPresentEmergencyGate(void) {
     if (gSHGateDismissed) return;
-    UIWindowScene *ws = SHFallbackWindowScene();
     if (!gSHEmergencyWin) {
         UIWindow *w = nil;
         if (@available(iOS 13.0, *)) {
+            UIWindowScene *ws = SHFallbackWindowScene();
             if (ws) {
                 w = [[UIWindow alloc] initWithWindowScene:ws];
                 w.frame = ws.coordinateSpace.bounds;
@@ -2527,6 +2528,7 @@ static void SHPresentEmergencyGate(void) {
         w.rootViewController = [SHEmergencyGateVC new];
         gSHEmergencyWin = w;
     } else if (@available(iOS 13.0, *)) {
+        UIWindowScene *ws = SHFallbackWindowScene();
         if (!gSHEmergencyWin.windowScene && ws) {
             gSHEmergencyWin.windowScene = ws;
         }
