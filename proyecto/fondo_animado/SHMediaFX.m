@@ -15,6 +15,7 @@
 static const void *kSHIsBgImgKey    = &kSHIsBgImgKey;
 static const void *kSHGifOverlayKey = &kSHGifOverlayKey;
 static const void *kSHFeatureTagKey = &kSHFeatureTagKey;
+static const void *kSHLogoMarkKey   = &kSHLogoMarkKey;
 static const NSInteger kSHLicGifTag      = 3106901;
 static const NSInteger kSHAjustesCardTag = 3106902;
 
@@ -37,11 +38,20 @@ static __weak UIViewController *gSHLealVC   = nil;
 static __weak UIViewController *gSHLicVC    = nil;
 static __weak UIViewController *gSHLealSet  = nil;
 
+static NSString *SHPanelBaseURL(void);
+static NSString *SHCfgString(NSString *cfgKey, NSString *plistKey, NSString *fallback);
+static NSString *SHAppDisplayName(void);
+static NSString *SHDeveloperDisplayName(void);
+static UIColor *SHLiveAccentColor(void);
 static NSString *SHBackgroundMode(void);
+static NSString *SHContactType(void);
+static NSString *SHDiscordURLString(void);
+static NSString *SHWhatsAppURLString(void);
 static BOOL SHIsFeatureEnabled(NSString *featureId);
 static void SHRefreshAllActiveUI(void);
 static void SHApplyRemoteFeaturesToLealVC(UIViewController *vc);
 static void SHInjectAjustesIntoVC(UIViewController *vc);
+static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen);
 
 // ---------------------------------------------------------------------------
 // ESign-Compatible Runtime Protections (no false positives on re-signing)
@@ -125,8 +135,152 @@ static void SHStartSecurityWatchdog(void) {
 }
 
 // ---------------------------------------------------------------------------
-// GIF Loader (ImageIO -> Frames array + animationImages for rock-solid playback)
+// GIF Loader & Remote Media Cache (ImageIO + NSURLSession + Dynamic Theme BG)
 // ---------------------------------------------------------------------------
+
+static void SHParseGifData(NSData *data, NSArray<UIImage *> **outFrames, double *outDuration) {
+    if (!data || data.length == 0) return;
+    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!src) return;
+
+    size_t count = CGImageSourceGetCount(src);
+    NSMutableArray<UIImage *> *frames = [NSMutableArray arrayWithCapacity:count];
+    double totalDuration = 0.0;
+
+    for (size_t i = 0; i < count; i++) {
+        CGImageRef cgImg = CGImageSourceCreateImageAtIndex(src, i, NULL);
+        if (!cgImg) continue;
+        [frames addObject:[UIImage imageWithCGImage:cgImg]];
+        CGImageRelease(cgImg);
+
+        double delay = 0.08;
+        CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, i, NULL);
+        if (props) {
+            CFDictionaryRef gifDict = (CFDictionaryRef)CFDictionaryGetValue(props, kCGImagePropertyGIFDictionary);
+            if (gifDict) {
+                CFNumberRef numRef = (CFNumberRef)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFUnclampedDelayTime);
+                NSNumber *num = (__bridge NSNumber *)numRef;
+                if (!num || num.doubleValue <= 0.01) {
+                    numRef = (CFNumberRef)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFDelayTime);
+                    num = (__bridge NSNumber *)numRef;
+                }
+                if (num && num.doubleValue > 0.01) {
+                    delay = num.doubleValue;
+                }
+            }
+            CFRelease(props);
+        }
+        totalDuration += delay;
+    }
+    CFRelease(src);
+
+    if (frames.count > 0) {
+        if (totalDuration <= 0.05) totalDuration = frames.count * 0.08;
+        if (outFrames) *outFrames = [frames copy];
+        if (outDuration) *outDuration = totalDuration;
+    }
+}
+
+static NSString *SHResolveMediaURLString(NSString *raw) {
+    if (![raw isKindOfClass:[NSString class]]) return @"";
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return @"";
+    if ([trimmed hasPrefix:@"/"]) {
+        return [SHPanelBaseURL() stringByAppendingString:trimmed];
+    }
+    if ([trimmed hasPrefix:@"http://"] || [trimmed hasPrefix:@"https://"]) {
+        return trimmed;
+    }
+    return @"";
+}
+
+static NSString *SHMediaCacheFilePathForURL(NSString *urlStr) {
+    NSUInteger h1 = [urlStr hash];
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject ?: NSTemporaryDirectory();
+    return [caches stringByAppendingPathComponent:[NSString stringWithFormat:@"shfx_media_%lu_%lu.bin",
+                                                   (unsigned long)h1, (unsigned long)urlStr.length]];
+}
+
+static NSMutableDictionary<NSString *, NSData *> *SHMediaMemoryCache(void) {
+    static NSMutableDictionary<NSString *, NSData *> *mem = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ mem = [NSMutableDictionary dictionary]; });
+    return mem;
+}
+
+static NSMutableSet<NSString *> *SHMediaInFlightURLs(void) {
+    static NSMutableSet<NSString *> *set = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ set = [NSMutableSet set]; });
+    return set;
+}
+
+static NSData *SHGetCachedOrFetchMediaData(NSString *rawUrl) {
+    NSString *full = SHResolveMediaURLString(rawUrl);
+    if (full.length == 0) return nil;
+    if ([full hasSuffix:@"/sh_bg.gif"]) return nil;
+
+    @synchronized(SHMediaMemoryCache()) {
+        NSData *cached = SHMediaMemoryCache()[full];
+        if (cached.length > 0) return cached;
+    }
+
+    NSString *diskPath = SHMediaCacheFilePathForURL(full);
+    NSData *diskData = [NSData dataWithContentsOfFile:diskPath];
+    if (diskData.length > 0) {
+        @synchronized(SHMediaMemoryCache()) {
+            SHMediaMemoryCache()[full] = diskData;
+        }
+        return diskData;
+    }
+
+    @synchronized(SHMediaInFlightURLs()) {
+        if ([SHMediaInFlightURLs() containsObject:full]) return nil;
+        [SHMediaInFlightURLs() addObject:full];
+    }
+
+    NSURL *url = [NSURL URLWithString:full];
+    if (!url) return nil;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                       cachePolicy:NSURLRequestReturnCacheDataElseLoad
+                                                   timeoutInterval:10.0];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req
+                                     completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        @synchronized(SHMediaInFlightURLs()) {
+            [SHMediaInFlightURLs() removeObject:full];
+        }
+        NSHTTPURLResponse *http = [resp isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)resp : nil;
+        if (err || !data || data.length < 32 || (http && http.statusCode != 200)) return;
+
+        [data writeToFile:diskPath atomically:YES];
+        @synchronized(SHMediaMemoryCache()) {
+            SHMediaMemoryCache()[full] = data;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SHRefreshAllActiveUI();
+        });
+    }] resume];
+
+    return nil;
+}
+
+static UIImage *SHCustomLogoImage(void) {
+    NSString *logoUrl = SHCfgString(@"logoUrl", @"SHLogoURL", @"");
+    NSData *remote = SHGetCachedOrFetchMediaData(logoUrl);
+    if (remote.length > 0) {
+        UIImage *img = [UIImage imageWithData:remote];
+        if (img) return img;
+    }
+    NSURL *bundled = [[NSBundle mainBundle] URLForResource:@"sh_custom_logo" withExtension:@"png"];
+    if (bundled) {
+        NSData *d = [NSData dataWithContentsOfURL:bundled];
+        if (d.length > 0) {
+            UIImage *img = [UIImage imageWithData:d];
+            if (img) return img;
+        }
+    }
+    return nil;
+}
 
 static void SHGetGifFramesAndDuration(NSArray<UIImage *> **outFrames, double *outDuration) {
     static NSArray<UIImage *> *sFrames = nil;
@@ -135,44 +289,9 @@ static void SHGetGifFramesAndDuration(NSArray<UIImage *> **outFrames, double *ou
     dispatch_once(&once, ^{
         NSURL *url = [[NSBundle mainBundle] URLForResource:@"sh_bg" withExtension:@"gif"];
         if (!url) return;
-        CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-        if (!src) return;
-
-        size_t count = CGImageSourceGetCount(src);
-        NSMutableArray<UIImage *> *frames = [NSMutableArray arrayWithCapacity:count];
-        double totalDuration = 0.0;
-
-        for (size_t i = 0; i < count; i++) {
-            CGImageRef cgImg = CGImageSourceCreateImageAtIndex(src, i, NULL);
-            if (!cgImg) continue;
-            [frames addObject:[UIImage imageWithCGImage:cgImg]];
-            CGImageRelease(cgImg);
-
-            double delay = 0.08;
-            CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, i, NULL);
-            if (props) {
-                CFDictionaryRef gifDict = (CFDictionaryRef)CFDictionaryGetValue(props, kCGImagePropertyGIFDictionary);
-                if (gifDict) {
-                    CFNumberRef numRef = (CFNumberRef)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFUnclampedDelayTime);
-                    NSNumber *num = (__bridge NSNumber *)numRef;
-                    if (!num || num.doubleValue <= 0.01) {
-                        numRef = (CFNumberRef)CFDictionaryGetValue(gifDict, kCGImagePropertyGIFDelayTime);
-                        num = (__bridge NSNumber *)numRef;
-                    }
-                    if (num && num.doubleValue > 0.01) {
-                        delay = num.doubleValue;
-                    }
-                }
-                CFRelease(props);
-            }
-            totalDuration += delay;
-        }
-        CFRelease(src);
-
-        if (frames.count > 0) {
-            if (totalDuration <= 0.05) totalDuration = frames.count * 0.08;
-            sFrames = [frames copy];
-            sDuration = totalDuration;
+        NSData *d = [NSData dataWithContentsOfURL:url];
+        if (d.length > 0) {
+            SHParseGifData(d, &sFrames, &sDuration);
         }
     });
     if (outFrames) *outFrames = sFrames;
@@ -201,19 +320,45 @@ static UIImageView *SHCreateGifView(CGRect frame) {
     return iv;
 }
 
+static CAGradientLayer *SHFindOrCreateCyberLayer(UIView *rootView) {
+    for (CALayer *l in rootView.layer.sublayers) {
+        if ([l isKindOfClass:[CAGradientLayer class]] && [l.name isEqualToString:@"SHCyberThemeLayer"]) {
+            return (CAGradientLayer *)l;
+        }
+    }
+    CAGradientLayer *gl = [CAGradientLayer layer];
+    gl.name = @"SHCyberThemeLayer";
+    gl.zPosition = -4.0f;
+    gl.startPoint = CGPointMake(0.25, 0.0);
+    gl.endPoint = CGPointMake(0.75, 1.0);
+    [rootView.layer insertSublayer:gl atIndex:0];
+    return gl;
+}
+
+static void SHRemoveCyberLayer(UIView *rootView) {
+    for (CALayer *l in [rootView.layer.sublayers copy]) {
+        if ([l.name isEqualToString:@"SHCyberThemeLayer"]) {
+            [l removeFromSuperlayer];
+        }
+    }
+}
+
 static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
     if (!rootView) return;
 
-    rootView.backgroundColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.045 alpha:1.0];
+    rootView.backgroundColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.048 alpha:1.0];
 
     NSString *bgMode = SHBackgroundMode();
-    BOOL gifAllowed = SHIsFeatureEnabled(@"Pink Love GIF") &&
-                      (![bgMode isEqualToString:@"obsidian"] && ![bgMode isEqualToString:@"cyber_neon"]);
+    UIColor *accent = SHLiveAccentColor();
+    BOOL isCustom = [bgMode isEqualToString:@"custom_url"];
+    BOOL isCyber = [bgMode isEqualToString:@"cyber_neon"];
+    BOOL isObsidian = [bgMode isEqualToString:@"obsidian"];
+    BOOL gifAllowed = isCustom || (SHIsFeatureEnabled(@"Pink Love GIF") && !isObsidian && !isCyber);
 
-    // Push any original gradient layers behind the animated GIF and dim them so GIF pops
+    // Push any original gradient layers behind our background and tone them down
     for (CALayer *layer in [rootView.layer.sublayers copy]) {
-        if ([layer isKindOfClass:[CAGradientLayer class]]) {
-            layer.opacity = gifAllowed ? (isLoginScreen ? 0.14f : 0.18f) : 0.35f;
+        if ([layer isKindOfClass:[CAGradientLayer class]] && ![layer.name isEqualToString:@"SHCyberThemeLayer"]) {
+            layer.opacity = gifAllowed ? (isLoginScreen ? 0.14f : 0.18f) : 0.18f;
             layer.zPosition = -50.0f;
         }
     }
@@ -225,21 +370,33 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             sub.backgroundColor = [UIColor clearColor];
             for (CALayer *l in sub.layer.sublayers) {
                 if ([l isKindOfClass:[CAGradientLayer class]]) {
-                    l.opacity = gifAllowed ? 0.12f : 0.30f;
+                    l.opacity = 0.10f;
                 }
             }
         } else if (sub.tag != kSHLicGifTag) {
             for (CALayer *l in sub.layer.sublayers) {
                 if ([l isKindOfClass:[CAGradientLayer class]]) {
-                    l.opacity = gifAllowed ? 0.14f : 0.30f;
+                    l.opacity = 0.14f;
                 }
             }
             if (isLoginScreen &&
                 sub.bounds.size.width >= rootView.bounds.size.width * 0.85 &&
                 sub.bounds.size.height >= rootView.bounds.size.height * 0.85) {
-                sub.alpha = gifAllowed ? 0.15f : 0.45f;
+                sub.alpha = (isCyber || isObsidian) ? 0.12f : 0.16f;
             }
         }
+    }
+
+    if (isCyber) {
+        CAGradientLayer *cyber = SHFindOrCreateCyberLayer(rootView);
+        cyber.frame = rootView.bounds;
+        UIColor *topGlow = [accent colorWithAlphaComponent:0.42f];
+        UIColor *midTint = [accent colorWithAlphaComponent:0.14f];
+        UIColor *deep = [UIColor colorWithRed:0.035 green:0.035 blue:0.050 alpha:1.0];
+        cyber.colors = @[(id)topGlow.CGColor, (id)midTint.CGColor, (id)deep.CGColor];
+        cyber.locations = @[@0.0, @0.42, @1.0];
+    } else {
+        SHRemoveCyberLayer(rootView);
     }
 
     UIImageView *existing = (UIImageView *)[rootView viewWithTag:kSHLicGifTag];
@@ -257,9 +414,8 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
         existing.alpha = isLoginScreen ? 0.90f : 0.85f;
         existing.layer.zPosition = -5.0f;
 
-        // Subtle dark scrim inside the GIF view itself so text stays legible
         UIView *scrim = [[UIView alloc] initWithFrame:existing.bounds];
-        scrim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:(isLoginScreen ? 0.24f : 0.34f)];
+        scrim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:(isLoginScreen ? 0.28f : 0.36f)];
         scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         scrim.userInteractionEnabled = NO;
         [existing addSubview:scrim];
@@ -270,11 +426,58 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             [rootView insertSubview:existing atIndex:0];
         }
     }
+
+    if (isCustom) {
+        NSString *bgUrl = SHCfgString(@"backgroundUrl", @"SHBgURL", @"");
+        NSData *customData = SHGetCachedOrFetchMediaData(bgUrl);
+        if (!customData) {
+            NSURL *uGif = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"gif"];
+            if (uGif) customData = [NSData dataWithContentsOfURL:uGif];
+        }
+        if (!customData) {
+            NSURL *uPng = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"png"];
+            if (uPng) customData = [NSData dataWithContentsOfURL:uPng];
+        }
+        if (customData.length > 12) {
+            const uint8_t *b = (const uint8_t *)customData.bytes;
+            BOOL looksGif = (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8');
+            if (looksGif) {
+                NSArray<UIImage *> *frames = nil;
+                double dur = 0.88;
+                SHParseGifData(customData, &frames, &dur);
+                if (frames.count > 0) {
+                    existing.image = frames.firstObject;
+                    existing.animationImages = frames;
+                    existing.animationDuration = dur;
+                    existing.animationRepeatCount = 0;
+                    [existing startAnimating];
+                }
+            } else {
+                UIImage *staticImg = [UIImage imageWithData:customData];
+                if (staticImg) {
+                    [existing stopAnimating];
+                    existing.animationImages = nil;
+                    existing.image = staticImg;
+                }
+            }
+        }
+    } else {
+        NSArray<UIImage *> *frames = nil;
+        double dur = 0.88;
+        SHGetGifFramesAndDuration(&frames, &dur);
+        if (frames.count > 0 && existing.animationImages.count != frames.count) {
+            existing.image = frames.firstObject;
+            existing.animationImages = frames;
+            existing.animationDuration = dur;
+            existing.animationRepeatCount = 0;
+        }
+        if (!existing.isAnimating && existing.animationImages.count > 0) {
+            [existing startAnimating];
+        }
+    }
+
     existing.hidden = NO;
     existing.frame = rootView.bounds;
-    if (!existing.isAnimating && existing.animationImages.count > 0) {
-        [existing startAnimating];
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -984,32 +1187,170 @@ static void SHApplyRemoteFeaturesToLealVC(UIViewController *vc) {
     SHFilterFeaturesInView(vc.view);
 }
 
-static void SHApplyLiveBrandingToLicenseView(UIView *v) {
-    if (!v) return;
+static UIColor *SHDarkerAccentColor(UIColor *c, CGFloat factor) {
+    CGFloat r = 1.0, g = 0.24, b = 0.55, a = 1.0;
+    if (![c getRed:&r green:&g blue:&b alpha:&a]) {
+        return [UIColor colorWithRed:0.62 green:0.15 blue:0.35 alpha:1.0];
+    }
+    return [UIColor colorWithRed:MAX(0.0, r * factor)
+                           green:MAX(0.0, g * factor)
+                            blue:MAX(0.0, b * factor)
+                           alpha:a];
+}
+
+static BOOL SHIsChromaticColorRef(CGColorRef cg) {
+    if (!cg) return NO;
+    size_t n = CGColorGetNumberOfComponents(cg);
+    const CGFloat *comps = CGColorGetComponents(cg);
+    if (!comps) return NO;
+    if (n < 3) return NO; // grayscale
+    CGFloat r = comps[0], g = comps[1], b = comps[2], a = (n >= 4 ? comps[3] : 1.0f);
+    if (a < 0.05f) return NO;
+    CGFloat maxC = MAX(r, MAX(g, b));
+    CGFloat minC = MIN(r, MIN(g, b));
+    CGFloat chroma = maxC - minC;
+    if (chroma < 0.14f) return NO; // white / gray / black
+    // Preserve status green
+    if (g > 0.60f && r < 0.48f && b < 0.52f) return NO;
+    // Preserve WhatsApp green
+    if (g > 0.65f && r < 0.40f && b < 0.45f) return NO;
+    return YES;
+}
+
+static BOOL SHShouldPreserveButtonColors(UIButton *btn) {
+    NSString *title = [(btn.currentTitle ?: btn.titleLabel.text ?: @"") lowercaseString];
+    if ([title containsString:@"discord"] ||
+        [title containsString:@"whatsapp"] ||
+        [title containsString:@"reset"] ||
+        [title containsString:@"cerrar"] ||
+        [title containsString:@"restaurar"] ||
+        [title containsString:@"eliminar"] ||
+        [title containsString:@"original"]) {
+        return YES;
+    }
+    return NO;
+}
+
+static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *devName) {
+    NSString *upperApp = [appName uppercaseString];
+    if (lbl.attributedText.length > 0) {
+        NSString *rawAttr = lbl.attributedText.string ?: @"";
+        NSString *cleanAttr = [[rawAttr stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
+        NSString *replacement = nil;
+        if (upperApp.length > 0 && ([cleanAttr isEqualToString:@"STARHACKS"] || [cleanAttr isEqualToString:@"VERDICT"])) {
+            replacement = upperApp;
+        } else if (devName.length > 0 && ([cleanAttr containsString:@"STARHACKSDEV"] || [cleanAttr isEqualToString:@"SICKSRWDS"])) {
+            replacement = [devName uppercaseString];
+        }
+        if (replacement && ![rawAttr isEqualToString:replacement]) {
+            NSMutableAttributedString *m = [lbl.attributedText mutableCopy];
+            [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:replacement];
+            lbl.attributedText = m;
+        }
+    } else {
+        NSString *txt = lbl.text ?: @"";
+        NSString *clean = [[txt stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
+        if (upperApp.length > 0 && ([clean isEqualToString:@"STARHACKS"] || [clean isEqualToString:@"VERDICT"])) {
+            if (![txt isEqualToString:upperApp]) {
+                lbl.text = upperApp;
+            }
+        } else if (devName.length > 0 && ([clean containsString:@"STARHACKSDEV"] || [clean isEqualToString:@"SICKSRWDS"])) {
+            lbl.text = devName;
+        }
+    }
+}
+
+static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen) {
+    if (!v || v.tag == kSHLicGifTag || v.tag == kSHAjustesCardTag) return;
+
     NSString *contactType = SHContactType();
     NSString *appName = SHAppDisplayName();
+    NSString *devName = SHDeveloperDisplayName();
+    UIColor *accent = SHLiveAccentColor();
+    UIColor *darker = SHDarkerAccentColor(accent, 0.56f);
+    UIImage *customLogo = SHCustomLogoImage();
 
-    if ([v isKindOfClass:[UILabel class]]) {
-        UILabel *lbl = (UILabel *)v;
-        NSString *txt = lbl.text ?: @"";
-        NSString *clean = [txt stringByReplacingOccurrencesOfString:@" " withString:@""];
-        if (appName.length > 0 && ![appName isEqualToString:@"STAR HACKS"] && ![appName isEqualToString:@"STAR-HACKS"]) {
-            if ([clean caseInsensitiveCompare:@"STARHACKS"] == NSOrderedSame) {
-                lbl.text = [appName uppercaseString];
+    // Recolor container borders (unless white/gray/status)
+    if (v.layer.borderWidth >= 0.6f && v.layer.borderColor) {
+        if (isLoginScreen || SHIsChromaticColorRef(v.layer.borderColor)) {
+            if (![v isKindOfClass:[UIButton class]] || !SHShouldPreserveButtonColors((UIButton *)v)) {
+                v.layer.borderColor = [accent colorWithAlphaComponent:0.65f].CGColor;
             }
+        }
+    }
+
+    // Recolor ambient / accent CAGradientLayers (not background cyber layer, not preserved buttons)
+    BOOL preserveSubgradients = [v isKindOfClass:[UIButton class]] && SHShouldPreserveButtonColors((UIButton *)v);
+    if (!preserveSubgradients) {
+        for (CALayer *l in v.layer.sublayers) {
+            if ([l isKindOfClass:[CAGradientLayer class]] && ![l.name isEqualToString:@"SHCyberThemeLayer"]) {
+                CAGradientLayer *gl = (CAGradientLayer *)l;
+                if ([v isKindOfClass:[UIButton class]] && gl.colors.count >= 2) {
+                    gl.colors = @[(id)accent.CGColor, (id)darker.CGColor];
+                } else if (gl.bounds.size.height > 120.0 && gl.colors.count >= 2) {
+                    CGColorRef first = (__bridge CGColorRef)gl.colors.firstObject;
+                    if (SHIsChromaticColorRef(first)) {
+                        gl.colors = @[(id)[accent colorWithAlphaComponent:0.26f].CGColor,
+                                      (id)[darker colorWithAlphaComponent:0.06f].CGColor];
+                    }
+                }
+            }
+        }
+    }
+
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImageView *iv = (UIImageView *)v;
+        if (customLogo && !objc_getAssociatedObject(iv, kSHGifOverlayKey)) {
+            BOOL markedLogo = [objc_getAssociatedObject(iv, kSHLogoMarkKey) boolValue];
+            CGFloat w = iv.bounds.size.width;
+            CGFloat h = iv.bounds.size.height;
+            BOOL looksLikeCenterLogo = (w >= 42.0 && w <= 190.0 && h >= 42.0 && h <= 190.0 && fabs(w - h) <= 18.0);
+            if (markedLogo || (isLoginScreen && looksLikeCenterLogo)) {
+                objc_setAssociatedObject(iv, kSHLogoMarkKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                iv.image = customLogo;
+                iv.contentMode = UIViewContentModeScaleAspectFill;
+                iv.layer.cornerRadius = MIN(18.0, w * 0.24);
+                iv.clipsToBounds = YES;
+            }
+        }
+    } else if ([v isKindOfClass:[UISwitch class]]) {
+        ((UISwitch *)v).onTintColor = accent;
+    } else if ([v isKindOfClass:[UISlider class]]) {
+        UISlider *sl = (UISlider *)v;
+        sl.minimumTrackTintColor = accent;
+        sl.thumbTintColor = accent;
+    } else if ([v isKindOfClass:[UISegmentedControl class]]) {
+        UISegmentedControl *seg = (UISegmentedControl *)v;
+        if ([seg respondsToSelector:@selector(setSelectedSegmentTintColor:)]) {
+            seg.selectedSegmentTintColor = accent;
+        }
+    } else if ([v isKindOfClass:[UIActivityIndicatorView class]]) {
+        ((UIActivityIndicatorView *)v).color = accent;
+    } else if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)v;
+        SHReplaceLabelBrandText(lbl, appName, devName);
+        if (lbl.textColor && SHIsChromaticColorRef(lbl.textColor.CGColor)) {
+            lbl.textColor = accent;
         }
     } else if ([v isKindOfClass:[UIButton class]]) {
         UIButton *btn = (UIButton *)v;
-        NSString *title = [(btn.currentTitle ?: @"") lowercaseString];
+        NSString *title = [(btn.currentTitle ?: btn.titleLabel.text ?: @"") lowercaseString];
         if ([title containsString:@"discord"]) {
             btn.hidden = !([contactType isEqualToString:@"discord"] || [contactType isEqualToString:@"both"]);
         } else if ([title containsString:@"whatsapp"]) {
             btn.hidden = !([contactType isEqualToString:@"whatsapp"] || [contactType isEqualToString:@"both"]);
+        } else if (!SHShouldPreserveButtonColors(btn)) {
+            if (btn.backgroundColor && SHIsChromaticColorRef(btn.backgroundColor.CGColor)) {
+                btn.backgroundColor = [accent colorWithAlphaComponent:0.22f];
+            }
+            if (btn.tintColor && SHIsChromaticColorRef(btn.tintColor.CGColor)) {
+                btn.tintColor = accent;
+            }
         }
     }
 
     for (UIView *sub in v.subviews) {
-        SHApplyLiveBrandingToLicenseView(sub);
+        SHApplyLiveThemeToView(sub, isLoginScreen);
     }
 }
 
@@ -1023,18 +1364,26 @@ static void SHRefreshAllActiveUI(void) {
     UIViewController *licVC = gSHLicVC;
     if (licVC && licVC.isViewLoaded) {
         SHInstallBgGifInView(licVC.view, YES);
-        SHApplyLiveBrandingToLicenseView(licVC.view);
+        SHApplyLiveThemeToView(licVC.view, YES);
     }
 
     UIViewController *lealVC = gSHLealVC;
     if (lealVC && lealVC.isViewLoaded) {
         SHInstallBgGifInView(lealVC.view, NO);
+        SHApplyLiveThemeToView(lealVC.view, NO);
         SHApplyRemoteFeaturesToLealVC(lealVC);
+    }
+
+    UIViewController *hostVC = gSHLealHost;
+    if (hostVC && hostVC.isViewLoaded) {
+        SHInstallBgGifInView(hostVC.view, NO);
+        SHApplyLiveThemeToView(hostVC.view, NO);
     }
 
     UIViewController *setVC = gSHLealSet;
     if (setVC && setVC.isViewLoaded) {
         SHInstallBgGifInView(setVC.view, NO);
+        SHApplyLiveThemeToView(setVC.view, NO);
         UIView *oldCard = [setVC.view viewWithTag:kSHAjustesCardTag];
         if (oldCard) {
             [oldCard removeFromSuperview];
@@ -1182,9 +1531,19 @@ static void SHRevealMainApp(void) {
 
 @end
 
+static BOOL SHIsTargetLogoName(NSString *s) {
+    if (![s isKindOfClass:[NSString class]]) return NO;
+    return ([s rangeOfString:@"StarHacksLogo" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [s rangeOfString:@"VerdictLogo" options:NSCaseInsensitiveSearch].location != NSNotFound);
+}
+
 @implementation UIImage (SHMediaFX)
 
 + (UIImage *)shfx_imageNamed:(NSString *)name {
+    if (SHIsTargetLogoName(name)) {
+        UIImage *custom = SHCustomLogoImage();
+        if (custom) return custom;
+    }
     UIImage *img = [self shfx_imageNamed:name];
     if (img && SHIsTargetBgName(name)) {
         objc_setAssociatedObject(img, kSHIsBgImgKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1193,6 +1552,10 @@ static void SHRevealMainApp(void) {
 }
 
 + (UIImage *)shfx_imageNamed:(NSString *)name inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(UITraitCollection *)tc {
+    if (SHIsTargetLogoName(name)) {
+        UIImage *custom = SHCustomLogoImage();
+        if (custom) return custom;
+    }
     UIImage *img = [self shfx_imageNamed:name inBundle:bundle compatibleWithTraitCollection:tc];
     if (img && SHIsTargetBgName(name)) {
         objc_setAssociatedObject(img, kSHIsBgImgKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1201,6 +1564,10 @@ static void SHRevealMainApp(void) {
 }
 
 + (UIImage *)shfx_imageWithContentsOfFile:(NSString *)path {
+    if (SHIsTargetLogoName(path)) {
+        UIImage *custom = SHCustomLogoImage();
+        if (custom) return custom;
+    }
     UIImage *img = [self shfx_imageWithContentsOfFile:path];
     if (img && SHIsTargetBgName(path)) {
         objc_setAssociatedObject(img, kSHIsBgImgKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1245,21 +1612,24 @@ static void SHRevealMainApp(void) {
 - (void)shfx_viewDidLoad {
     [self shfx_viewDidLoad];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"]) {
+    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
         gSHLicVC = self;
         gSHGateShowing = YES;
         SHApplyMainHiddenState(gSHLealHost);
         SHApplyMainHiddenState(gSHLealVC);
         SHInstallBgGifInView(self.view, YES);
-        SHApplyLiveBrandingToLicenseView(self.view);
+        SHApplyLiveThemeToView(self.view, YES);
     } else if ([clsName isEqualToString:@"LealHost"]) {
         gSHLealHost = self;
+        SHInstallBgGifInView(self.view, NO);
+        SHApplyLiveThemeToView(self.view, NO);
     } else if ([clsName isEqualToString:@"LealVC"]) {
         gSHLealVC = self;
         if (![self.view viewWithTag:kSHLicGifTag] && !SHViewTreeHasGifOverlay(self.view)) {
             SHInstallBgGifInView(self.view, NO);
         }
         SHApplyMainHiddenState(self);
+        SHApplyLiveThemeToView(self.view, NO);
         SHApplyRemoteFeaturesToLealVC(self);
         // If a saved key exists and the gate did not appear after validation, reveal smoothly
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)),
@@ -1271,6 +1641,7 @@ static void SHRevealMainApp(void) {
         });
     } else if ([clsName isEqualToString:@"LealSet"]) {
         SHInstallBgGifInView(self.view, NO);
+        SHApplyLiveThemeToView(self.view, NO);
         SHInjectAjustesIntoVC(self);
     }
 }
@@ -1278,17 +1649,20 @@ static void SHRevealMainApp(void) {
 - (void)shfx_viewWillAppear:(BOOL)animated {
     [self shfx_viewWillAppear:animated];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"]) {
+    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
         gSHGateShowing = YES;
         SHApplyMainHiddenState(gSHLealHost);
         SHApplyMainHiddenState(gSHLealVC);
         SHInstallBgGifInView(self.view, YES);
-        SHApplyLiveBrandingToLicenseView(self.view);
+        SHApplyLiveThemeToView(self.view, YES);
     } else if ([clsName isEqualToString:@"LealVC"]) {
         SHApplyMainHiddenState(self);
+        SHInstallBgGifInView(self.view, NO);
+        SHApplyLiveThemeToView(self.view, NO);
         SHApplyRemoteFeaturesToLealVC(self);
     } else if ([clsName isEqualToString:@"LealSet"]) {
         SHInstallBgGifInView(self.view, NO);
+        SHApplyLiveThemeToView(self.view, NO);
         SHInjectAjustesIntoVC(self);
     }
 }
@@ -1296,19 +1670,26 @@ static void SHRevealMainApp(void) {
 - (void)shfx_viewDidLayoutSubviews {
     [self shfx_viewDidLayoutSubviews];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"]) {
+    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
         SHInstallBgGifInView(self.view, YES);
-        SHApplyLiveBrandingToLicenseView(self.view);
+        SHApplyLiveThemeToView(self.view, YES);
     } else if ([clsName isEqualToString:@"LealSet"]) {
         SHInstallBgGifInView(self.view, NO);
+        SHApplyLiveThemeToView(self.view, NO);
     } else if ([clsName isEqualToString:@"LealVC"]) {
-        UIView *bg = [self.view viewWithTag:kSHLicGifTag];
-        if (bg) bg.frame = self.view.bounds;
+        SHInstallBgGifInView(self.view, NO);
+        SHApplyLiveThemeToView(self.view, NO);
         SHApplyRemoteFeaturesToLealVC(self);
     } else {
         UIView *bg = [self.view viewWithTag:kSHLicGifTag];
         if (bg) {
             bg.frame = self.view.bounds;
+        }
+        CAGradientLayer *cyber = SHFindOrCreateCyberLayer(self.view);
+        if (![SHBackgroundMode() isEqualToString:@"cyber_neon"]) {
+            SHRemoveCyberLayer(self.view);
+        } else {
+            cyber.frame = self.view.bounds;
         }
     }
 }
@@ -1468,29 +1849,104 @@ static void SHHookLicenseClasses(void) {
     }
 
     Class licVC = NSClassFromString(@"SHLicenseVC");
-    if (licVC && !didHookStatus) {
-        SEL sel = NSSelectorFromString(@"setStatus:color:");
-        Method m = class_getInstanceMethod(licVC, sel);
-        if (m) {
-            didHookStatus = YES;
-            void (*origSetStatus)(id, SEL, NSString *, UIColor *) =
-                (void (*)(id, SEL, NSString *, UIColor *))method_getImplementation(m);
-            IMP imp = imp_implementationWithBlock(^(id selfObj, NSString *text, UIColor *color) {
-                if (origSetStatus) origSetStatus(selfObj, sel, text, color);
-                if (color && text.length > 0) {
-                    CGFloat r = 0, g = 0, b = 0, a = 0;
-                    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
-                        if (g > 0.65 && r < 0.55) {
-                            [[SHAudioFX shared] playValid];
-                            SHRecordAuthEvent(@"OK", SHActiveLicenseKey());
-                        } else if (r > 0.65 && g < 0.65) {
-                            [[SHAudioFX shared] playInvalid];
-                            SHRecordAuthEvent(@"FAIL", SHActiveLicenseKey());
+    if (licVC) {
+        if (!didHookStatus) {
+            SEL sel = NSSelectorFromString(@"setStatus:color:");
+            Method m = class_getInstanceMethod(licVC, sel);
+            if (m) {
+                didHookStatus = YES;
+                void (*origSetStatus)(id, SEL, NSString *, UIColor *) =
+                    (void (*)(id, SEL, NSString *, UIColor *))method_getImplementation(m);
+                IMP imp = imp_implementationWithBlock(^(id selfObj, NSString *text, UIColor *color) {
+                    if (origSetStatus) origSetStatus(selfObj, sel, text, color);
+                    if (color && text.length > 0) {
+                        CGFloat r = 0, g = 0, b = 0, a = 0;
+                        if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+                            if (g > 0.65 && r < 0.55) {
+                                [[SHAudioFX shared] playValid];
+                                SHRecordAuthEvent(@"OK", SHActiveLicenseKey());
+                            } else if (r > 0.65 && g < 0.65) {
+                                [[SHAudioFX shared] playInvalid];
+                                SHRecordAuthEvent(@"FAIL", SHActiveLicenseKey());
+                            }
                         }
                     }
+                });
+                method_setImplementation(m, imp);
+            }
+        }
+
+        static BOOL didHookSocialLic = NO;
+        if (!didHookSocialLic) {
+            didHookSocialLic = YES;
+            SEL dSel = NSSelectorFromString(@"openDiscord");
+            Method dm = class_getInstanceMethod(licVC, dSel);
+            if (dm) {
+                void (*origDc)(id, SEL) = (void (*)(id, SEL))method_getImplementation(dm);
+                method_setImplementation(dm, imp_implementationWithBlock(^(__unused id selfObj) {
+                    NSURL *u = [NSURL URLWithString:SHDiscordURLString()];
+                    if (u) {
+                        [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+                    } else if (origDc) {
+                        origDc(selfObj, dSel);
+                    }
+                }));
+            }
+            SEL wSel = NSSelectorFromString(@"openWhatsApp");
+            Method wm = class_getInstanceMethod(licVC, wSel);
+            if (wm) {
+                void (*origWa)(id, SEL) = (void (*)(id, SEL))method_getImplementation(wm);
+                method_setImplementation(wm, imp_implementationWithBlock(^(__unused id selfObj) {
+                    NSURL *u = [NSURL URLWithString:SHWhatsAppURLString()];
+                    if (u) {
+                        [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+                    } else if (origWa) {
+                        origWa(selfObj, wSel);
+                    }
+                }));
+            }
+            SEL lSel = NSSelectorFromString(@"logoImage");
+            Method lm = class_getInstanceMethod(licVC, lSel);
+            if (lm) {
+                UIImage *(*origLogo)(id, SEL) = (UIImage *(*)(id, SEL))method_getImplementation(lm);
+                method_setImplementation(lm, imp_implementationWithBlock(^UIImage *(id selfObj) {
+                    UIImage *custom = SHCustomLogoImage();
+                    if (custom) return custom;
+                    return origLogo ? origLogo(selfObj, lSel) : nil;
+                }));
+            }
+        }
+    }
+
+    Class lealLicCls = NSClassFromString(@"LealLic");
+    static BOOL didHookLealLicSocial = NO;
+    if (lealLicCls && !didHookLealLicSocial) {
+        didHookLealLicSocial = YES;
+        SEL dcSel = NSSelectorFromString(@"tapDc");
+        Method dcM = class_getInstanceMethod(lealLicCls, dcSel);
+        if (dcM) {
+            void (*origTapDc)(id, SEL) = (void (*)(id, SEL))method_getImplementation(dcM);
+            method_setImplementation(dcM, imp_implementationWithBlock(^(__unused id selfObj) {
+                NSURL *u = [NSURL URLWithString:SHDiscordURLString()];
+                if (u) {
+                    [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+                } else if (origTapDc) {
+                    origTapDc(selfObj, dcSel);
                 }
-            });
-            method_setImplementation(m, imp);
+            }));
+        }
+        SEL waSel = NSSelectorFromString(@"tapWa");
+        Method waM = class_getInstanceMethod(lealLicCls, waSel);
+        if (waM) {
+            void (*origTapWa)(id, SEL) = (void (*)(id, SEL))method_getImplementation(waM);
+            method_setImplementation(waM, imp_implementationWithBlock(^(__unused id selfObj) {
+                NSURL *u = [NSURL URLWithString:SHWhatsAppURLString()];
+                if (u) {
+                    [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+                } else if (origTapWa) {
+                    origTapWa(selfObj, waSel);
+                }
+            }));
         }
     }
 
@@ -1511,7 +1967,7 @@ static void SHHookLicenseClasses(void) {
                         id vc = [selfObj valueForKey:@"gateVC"];
                         if ([vc isKindOfClass:[UIViewController class]] && ((UIViewController *)vc).isViewLoaded) {
                             SHInstallBgGifInView(((UIViewController *)vc).view, YES);
-                            SHApplyLiveBrandingToLicenseView(((UIViewController *)vc).view);
+                            SHApplyLiveThemeToView(((UIViewController *)vc).view, YES);
                         }
                     }
                 });
