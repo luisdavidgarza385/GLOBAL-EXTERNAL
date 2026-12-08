@@ -16,6 +16,8 @@ static const void *kSHIsBgImgKey    = &kSHIsBgImgKey;
 static const void *kSHGifOverlayKey = &kSHGifOverlayKey;
 static const void *kSHFeatureTagKey = &kSHFeatureTagKey;
 static const void *kSHLogoMarkKey   = &kSHLogoMarkKey;
+static const void *kSHTitleSlotKey  = &kSHTitleSlotKey;
+static const void *kSHDevBtnKey     = &kSHDevBtnKey;
 static const NSInteger kSHLicGifTag      = 3106901;
 static const NSInteger kSHAjustesCardTag = 3106902;
 
@@ -1231,31 +1233,102 @@ static BOOL SHShouldPreserveButtonColors(UIButton *btn) {
     return NO;
 }
 
-static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *devName) {
-    NSString *upperApp = [appName uppercaseString];
-    if (lbl.attributedText.length > 0) {
-        NSString *rawAttr = lbl.attributedText.string ?: @"";
-        NSString *cleanAttr = [[rawAttr stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
-        NSString *replacement = nil;
-        if (upperApp.length > 0 && ([cleanAttr isEqualToString:@"STARHACKS"] || [cleanAttr isEqualToString:@"VERDICT"])) {
-            replacement = upperApp;
-        } else if (devName.length > 0 && ([cleanAttr containsString:@"STARHACKSDEV"] || [cleanAttr isEqualToString:@"SICKSRWDS"])) {
-            replacement = [devName uppercaseString];
+static NSArray<NSString *> *SHAppTitleLines(NSString *rawName) {
+    NSString *trimmed = [(rawName ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return @[@"STAR", @"HACKS"];
+
+    NSArray<NSString *> *seps = @[@"-", @"_", @" "];
+    for (NSString *sep in seps) {
+        NSRange r = [trimmed rangeOfString:sep];
+        if (r.location != NSNotFound && r.location > 0 && r.location + 1 < trimmed.length) {
+            NSString *p1 = [[trimmed substringToIndex:r.location] uppercaseString];
+            NSString *p2 = [[[trimmed substringFromIndex:r.location + 1]
+                             stringByReplacingOccurrencesOfString:sep withString:@" "] uppercaseString];
+            return @[p1, p2];
         }
-        if (replacement && ![rawAttr isEqualToString:replacement]) {
+    }
+
+    // CamelCase split (e.g. SensiReyes -> SENSI / REYES)
+    for (NSUInteger i = 1; i < trimmed.length; i++) {
+        unichar prevC = [trimmed characterAtIndex:i - 1];
+        unichar curC = [trimmed characterAtIndex:i];
+        if ([[NSCharacterSet lowercaseLetterCharacterSet] characterIsMember:prevC] &&
+            [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:curC]) {
+            return @[
+                [[trimmed substringToIndex:i] uppercaseString],
+                [[trimmed substringFromIndex:i] uppercaseString]
+            ];
+        }
+    }
+
+    return @[[trimmed uppercaseString], @""];
+}
+
+static void SHSetLabelTextPreservingStyle(UILabel *lbl, NSString *newText) {
+    if (!newText) return;
+    if (lbl.attributedText.length > 0) {
+        if (![lbl.attributedText.string isEqualToString:newText]) {
             NSMutableAttributedString *m = [lbl.attributedText mutableCopy];
-            [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:replacement];
+            [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:newText];
             lbl.attributedText = m;
         }
-    } else {
-        NSString *txt = lbl.text ?: @"";
-        NSString *clean = [[txt stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
-        if (upperApp.length > 0 && ([clean isEqualToString:@"STARHACKS"] || [clean isEqualToString:@"VERDICT"])) {
-            if (![txt isEqualToString:upperApp]) {
-                lbl.text = upperApp;
+    } else if (![lbl.text isEqualToString:newText]) {
+        lbl.text = newText;
+    }
+}
+
+static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *devName) {
+    NSString *upperApp = [appName uppercaseString];
+    NSArray<NSString *> *lines = SHAppTitleLines(appName);
+    NSString *line1 = lines.count > 0 ? lines[0] : upperApp;
+    NSString *line2 = lines.count > 1 ? lines[1] : @"";
+
+    NSNumber *slot = objc_getAssociatedObject(lbl, kSHTitleSlotKey);
+    if (slot) {
+        NSInteger s = [slot integerValue];
+        if (s == 1) {
+            SHSetLabelTextPreservingStyle(lbl, line1);
+        } else if (s == 2) {
+            if (line2.length > 0) {
+                lbl.hidden = NO;
+                SHSetLabelTextPreservingStyle(lbl, line2);
+            } else {
+                lbl.hidden = YES;
             }
-        } else if (devName.length > 0 && ([clean containsString:@"STARHACKSDEV"] || [clean isEqualToString:@"SICKSRWDS"])) {
-            lbl.text = devName;
+        } else if (s == 3) {
+            SHSetLabelTextPreservingStyle(lbl, upperApp);
+        } else if (s == 4 && devName.length > 0) {
+            NSString *cleanDev = [devName.lowercaseString hasPrefix:@"dev "] ? devName : [NSString stringWithFormat:@"dev %@", devName];
+            SHSetLabelTextPreservingStyle(lbl, [NSString stringWithFormat:@"v1.0 · %@", cleanDev]);
+        }
+        return;
+    }
+
+    NSString *raw = lbl.attributedText.length > 0 ? (lbl.attributedText.string ?: @"") : (lbl.text ?: @"");
+    NSString *clean = [[raw stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
+    NSString *lowerRaw = [raw lowercaseString];
+
+    if (upperApp.length > 0 && ([clean isEqualToString:@"STARHACKS"] || [clean isEqualToString:@"VERDICT"])) {
+        objc_setAssociatedObject(lbl, kSHTitleSlotKey, @3, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SHSetLabelTextPreservingStyle(lbl, upperApp);
+    } else if ([clean isEqualToString:@"STAR"] && ![upperApp isEqualToString:@"STAR-HACKS"] && ![upperApp isEqualToString:@"STAR HACKS"]) {
+        objc_setAssociatedObject(lbl, kSHTitleSlotKey, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SHSetLabelTextPreservingStyle(lbl, line1);
+    } else if ([clean isEqualToString:@"HACKS"] && ![upperApp isEqualToString:@"STAR-HACKS"] && ![upperApp isEqualToString:@"STAR HACKS"]) {
+        objc_setAssociatedObject(lbl, kSHTitleSlotKey, @2, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (line2.length > 0) {
+            lbl.hidden = NO;
+            SHSetLabelTextPreservingStyle(lbl, line2);
+        } else {
+            lbl.hidden = YES;
+        }
+    } else if (devName.length > 0 && ([lowerRaw containsString:@"xdavid"] || [clean containsString:@"STARHACKSDEV"] || [clean isEqualToString:@"SICKSRWDS"])) {
+        objc_setAssociatedObject(lbl, kSHTitleSlotKey, @4, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([lowerRaw containsString:@"v1.0"]) {
+            NSString *cleanDev = [devName.lowercaseString hasPrefix:@"dev "] ? devName : [NSString stringWithFormat:@"dev %@", devName];
+            SHSetLabelTextPreservingStyle(lbl, [NSString stringWithFormat:@"v1.0 · %@", cleanDev]);
+        } else {
+            SHSetLabelTextPreservingStyle(lbl, devName);
         }
     }
 }
@@ -1334,8 +1407,20 @@ static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen) {
         }
     } else if ([v isKindOfClass:[UIButton class]]) {
         UIButton *btn = (UIButton *)v;
-        NSString *title = [(btn.currentTitle ?: btn.titleLabel.text ?: @"") lowercaseString];
-        if ([title containsString:@"discord"]) {
+        NSString *rawBtnTitle = btn.currentTitle ?: btn.currentAttributedTitle.string ?: btn.titleLabel.text ?: @"";
+        NSString *title = [rawBtnTitle lowercaseString];
+        BOOL isDevBtn = [objc_getAssociatedObject(btn, kSHDevBtnKey) boolValue] || [title containsString:@"xdavid"];
+        if (isDevBtn) {
+            objc_setAssociatedObject(btn, kSHDevBtnKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if ([contactType isEqualToString:@"none"]) {
+                btn.hidden = YES;
+            } else {
+                btn.hidden = NO;
+                if (devName.length > 0 && ![rawBtnTitle isEqualToString:devName]) {
+                    [btn setTitle:devName forState:UIControlStateNormal];
+                }
+            }
+        } else if ([title containsString:@"discord"]) {
             btn.hidden = !([contactType isEqualToString:@"discord"] || [contactType isEqualToString:@"both"]);
         } else if ([title containsString:@"whatsapp"]) {
             btn.hidden = !([contactType isEqualToString:@"whatsapp"] || [contactType isEqualToString:@"both"]);
