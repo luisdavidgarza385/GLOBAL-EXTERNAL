@@ -1,0 +1,92 @@
+{
+  "exportedAt": "2026-12-08T03:18:19.198Z",
+  "config": {
+    "projectId": "proj_starhacks",
+    "projectName": "STAR HACKS",
+    "appName": "ggssgxxh",
+    "developerName": "ggssgxxh",
+    "bundleId": "com.apple.mobile.MobileHouseArrest",
+    "version": "3.2.8-holo",
+    "accentColor": "#FF000D",
+    "backgroundMode": "custom_url",
+    "backgroundUrl": "",
+    "contactType": "both",
+    "discordUrl": "https://discord.gg/WRhZvHGV3R",
+    "whatsappUrl": "https://api.whatsapp.com/send?phone=%2B50232509982",
+    "logoUrl": "",
+    "features": [
+      "144 FPS",
+      "Aimbody Cache",
+      "AimHead",
+      "AimCuello",
+      "AimDrag",
+      "AIMLOCK",
+      "AimPecho",
+      "Holo Armas Verde",
+      "Holo Armas Rosa",
+      "Reset Guest",
+      "Original",
+      "Pink Love GIF",
+      "Audio FX",
+      "AntiTamper"
+    ],
+    "ipaDownloadUrl": "https://github.com/luisdavidgarza385/STAR-HACKS-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa",
+    "updatedAt": "2026-12-08T03:18:19.198Z",
+    "updatedBy": "ManagerDev"
+  },
+  "ipas": [],
+  "keys": [
+    {
+      "id": "key_a83ed2c3dc",
+      "key": "STAR-8835AF-DA678C-439320",
+      "days": 30,
+      "maxDevices": 1,
+      "note": "Cliente STAR HACKS",
+      "source": "panel",
+      "revoked": false,
+      "boundHwids": [
+        "0B1754360411469A8A094C7266B72C8E"
+      ],
+      "firstUsedAt": "2026-12-08T01:19:55.438Z",
+      "expiresAt": "2027-01-07T01:19:55.438Z",
+      "lastCheckAt": "2026-12-08T01:19:55.438Z",
+      "createdByUserId": "usr_manager_dev",
+      "createdByUsername": "ManagerDev",
+      "createdAt": "2026-12-08T00:52:35.999Z"
+    },
+    {
+      "id": "key_1410a01c88",
+      "key": "STAR-A291B5-1AD204-5902DB",
+      "days": 30,
+      "maxDevices": 1,
+      "note": "Cliente STAR HACKS",
+      "source": "panel",
+      "revoked": false,
+      "boundHwids": [
+        "7BCCEC53B59B4C7F915B4BC4AC229832"
+      ],
+      "firstUsedAt": "2026-12-08T00:49:36.598Z",
+      "expiresAt": "2027-01-07T00:49:36.598Z",
+      "lastCheckAt": "2026-12-08T00:49:36.598Z",
+      "createdByUserId": "usr_manager_dev",
+      "createdByUsername": "ManagerDev",
+      "createdAt": "2026-12-08T00:49:19.825Z"
+    }
+  ],
+  "users": [
+    {
+      "id": "usr_manager_dev",
+      "email": "manager@starhacks.app",
+      "username": "ManagerDev",
+      "rank": "developer",
+      "active": true,
+      "ipaQuota": null,
+      "ipasCreated": 13,
+      "keyQuota": null,
+      "keysCreated": 3,
+      "createdBy": "SYSTEM",
+      "createdAt": "2026-12-07T23:14:58.526Z",
+      "lastLoginAt": "2026-12-08T03:27:09.025Z"
+    }
+  ]
+}
