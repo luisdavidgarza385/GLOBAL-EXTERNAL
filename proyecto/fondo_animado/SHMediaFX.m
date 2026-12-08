@@ -1,5 +1,5 @@
 // STAR HACKS SHMediaFX runtime theme, background GIF, and login gate hook
-// Build timestamp: 2024-12-08 - Emergency Gate + License Sync
+// Build timestamp: 2024-12-08 23:00 - Emergency Gate + License Sync + Force Rebuild
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
