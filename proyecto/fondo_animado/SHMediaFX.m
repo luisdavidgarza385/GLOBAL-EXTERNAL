@@ -18,6 +18,7 @@ static const void *kSHFeatureTagKey = &kSHFeatureTagKey;
 static const void *kSHLogoMarkKey   = &kSHLogoMarkKey;
 static const void *kSHTitleSlotKey  = &kSHTitleSlotKey;
 static const void *kSHDevBtnKey     = &kSHDevBtnKey;
+static const void *kSHBgSigKey      = &kSHBgSigKey;
 static const NSInteger kSHLicGifTag      = 3106901;
 static const NSInteger kSHAjustesCardTag = 3106902;
 
@@ -114,7 +115,8 @@ static BOOL SHHasForbiddenInjectionOrTamper(void) {
 
 static void SHRunSecurityCheck(void) {
     if (!gSHBootReady) return;
-    if (SHIsDebuggerAttached() || SHHasForbiddenInjectionOrTamper()) {
+    if (!SHIsFeatureEnabled(@"AntiTamper")) return;
+    if (SHHasForbiddenInjectionOrTamper()) {
         _exit(0);
     }
 }
@@ -268,21 +270,35 @@ static NSData *SHGetCachedOrFetchMediaData(NSString *rawUrl) {
 }
 
 static UIImage *SHCustomLogoImage(void) {
-    NSURL *bundled = [[NSBundle mainBundle] URLForResource:@"sh_custom_logo" withExtension:@"png"];
-    if (bundled) {
-        NSData *d = [NSData dataWithContentsOfURL:bundled];
-        if (d.length > 0) {
-            UIImage *img = [UIImage imageWithData:d];
-            if (img) return img;
-        }
-    }
+    static UIImage *sBundledLogo = nil;
+    static BOOL sCheckedBundled = NO;
+    static NSString *sCachedRemoteKey = nil;
+    static UIImage *sCachedRemoteLogo = nil;
+
     NSString *logoUrl = SHCfgString(@"logoUrl", @"SHLogoURL", @"");
     NSData *remote = SHGetCachedOrFetchMediaData(logoUrl);
     if (remote.length > 0) {
-        UIImage *img = [UIImage imageWithData:remote];
-        if (img) return img;
+        if (![sCachedRemoteKey isEqualToString:logoUrl] || !sCachedRemoteLogo) {
+            UIImage *img = [UIImage imageWithData:remote];
+            if (img) {
+                sCachedRemoteKey = [logoUrl copy];
+                sCachedRemoteLogo = img;
+            }
+        }
+        if (sCachedRemoteLogo) return sCachedRemoteLogo;
     }
-    return nil;
+
+    if (!sCheckedBundled) {
+        sCheckedBundled = YES;
+        NSURL *bundled = [[NSBundle mainBundle] URLForResource:@"sh_custom_logo" withExtension:@"png"];
+        if (bundled) {
+            NSData *d = [NSData dataWithContentsOfURL:bundled];
+            if (d.length > 0) {
+                sBundledLogo = [UIImage imageWithData:d];
+            }
+        }
+    }
+    return sBundledLogo;
 }
 
 static NSArray<UIImage *> *SHGetGifFramesAndDuration(double *outDuration) {
@@ -442,6 +458,7 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
     }
 
     if (isCustom) {
+        NSString *bgUrl = SHCfgString(@"backgroundUrl", @"SHBgURL", @"");
         NSData *customData = nil;
         NSURL *uGif = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"gif"];
         if (uGif) customData = [NSData dataWithContentsOfURL:uGif];
@@ -449,48 +466,73 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             NSURL *uPng = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"png"];
             if (uPng) customData = [NSData dataWithContentsOfURL:uPng];
         }
-        if (!customData) {
-            NSString *bgUrl = SHCfgString(@"backgroundUrl", @"SHBgURL", @"");
-            customData = SHGetCachedOrFetchMediaData(bgUrl);
-        }
+        NSData *remoteData = SHGetCachedOrFetchMediaData(bgUrl);
+        if (remoteData.length > 12) customData = remoteData;
+
         if (customData.length > 12) {
-            const uint8_t *b = (const uint8_t *)customData.bytes;
-            BOOL looksGif = (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8');
-            if (looksGif) {
-                double dur = 0.88;
-                NSArray<UIImage *> *frames = SHParseGifData(customData, &dur);
-                if (frames.count > 0) {
-                    existing.image = frames.firstObject;
-                    existing.animationImages = frames;
-                    existing.animationDuration = dur;
-                    existing.animationRepeatCount = 0;
-                    [existing startAnimating];
+            NSString *sig = [NSString stringWithFormat:@"custom:%lu:%@",
+                             (unsigned long)customData.length, bgUrl ?: @""];
+            NSString *appliedSig = objc_getAssociatedObject(existing, kSHBgSigKey);
+            if (![appliedSig isEqualToString:sig]) {
+                static NSString *sCachedSig = nil;
+                static NSArray<UIImage *> *sCachedFrames = nil;
+                static double sCachedDur = 0.88;
+                static UIImage *sCachedStatic = nil;
+
+                const uint8_t *b = (const uint8_t *)customData.bytes;
+                BOOL looksGif = (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8');
+                if (looksGif) {
+                    if (![sCachedSig isEqualToString:sig] || sCachedFrames.count == 0) {
+                        double dur = 0.88;
+                        sCachedFrames = SHParseGifData(customData, &dur);
+                        sCachedDur = dur;
+                        sCachedStatic = nil;
+                        sCachedSig = [sig copy];
+                    }
+                    if (sCachedFrames.count > 0) {
+                        existing.image = sCachedFrames.firstObject;
+                        existing.animationImages = sCachedFrames;
+                        existing.animationDuration = sCachedDur;
+                        existing.animationRepeatCount = 0;
+                        [existing startAnimating];
+                    }
+                } else {
+                    if (![sCachedSig isEqualToString:sig] || !sCachedStatic) {
+                        sCachedStatic = [UIImage imageWithData:customData];
+                        sCachedFrames = nil;
+                        sCachedSig = [sig copy];
+                    }
+                    if (sCachedStatic) {
+                        [existing stopAnimating];
+                        existing.animationImages = nil;
+                        existing.image = sCachedStatic;
+                    }
                 }
-            } else {
-                UIImage *staticImg = [UIImage imageWithData:customData];
-                if (staticImg) {
-                    [existing stopAnimating];
-                    existing.animationImages = nil;
-                    existing.image = staticImg;
-                }
+                objc_setAssociatedObject(existing, kSHBgSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            } else if (existing.animationImages.count > 0 && !existing.isAnimating) {
+                [existing startAnimating];
             }
         }
     } else {
         double dur = 0.88;
         NSArray<UIImage *> *frames = SHGetGifFramesAndDuration(&dur);
-        if (frames.count > 0 && existing.animationImages.count != frames.count) {
+        NSString *appliedSig = objc_getAssociatedObject(existing, kSHBgSigKey);
+        if (frames.count > 0 && (![appliedSig isEqualToString:@"default_gif"] || existing.animationImages.count != frames.count)) {
             existing.image = frames.firstObject;
             existing.animationImages = frames;
             existing.animationDuration = dur;
             existing.animationRepeatCount = 0;
+            objc_setAssociatedObject(existing, kSHBgSigKey, @"default_gif", OBJC_ASSOCIATION_COPY_NONATOMIC);
         }
         if (!existing.isAnimating && existing.animationImages.count > 0) {
             [existing startAnimating];
         }
     }
 
-    existing.hidden = NO;
-    existing.frame = rootView.bounds;
+    if (existing.hidden) existing.hidden = NO;
+    if (!CGRectEqualToRect(existing.frame, rootView.bounds)) {
+        existing.frame = rootView.bounds;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1409,10 +1451,17 @@ static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen) {
             BOOL looksLikeCenterLogo = (w >= 42.0 && w <= 190.0 && h >= 42.0 && h <= 190.0 && fabs(w - h) <= 18.0);
             if (markedLogo || (isLoginScreen && looksLikeCenterLogo)) {
                 objc_setAssociatedObject(iv, kSHLogoMarkKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                iv.image = customLogo;
-                iv.contentMode = UIViewContentModeScaleAspectFill;
-                iv.layer.cornerRadius = MIN(18.0, w * 0.24);
-                iv.clipsToBounds = YES;
+                if (iv.image != customLogo) {
+                    iv.image = customLogo;
+                }
+                if (iv.contentMode != UIViewContentModeScaleAspectFill) {
+                    iv.contentMode = UIViewContentModeScaleAspectFill;
+                }
+                CGFloat targetRad = MIN(18.0, MAX(w, 48.0) * 0.24);
+                if (fabs(iv.layer.cornerRadius - targetRad) > 0.5) {
+                    iv.layer.cornerRadius = targetRad;
+                }
+                if (!iv.clipsToBounds) iv.clipsToBounds = YES;
             }
         }
     } else if ([v isKindOfClass:[UISwitch class]]) {
@@ -1801,15 +1850,13 @@ static BOOL SHIsTargetLogoName(NSString *s) {
         SHInstallBgGifInView(self.view, NO);
         SHApplyLiveThemeToView(self.view, NO);
         SHApplyRemoteFeaturesToLealVC(self);
-    } else {
+    } else if ([clsName isEqualToString:@"LealHost"]) {
         UIView *bg = [self.view viewWithTag:kSHLicGifTag];
-        if (bg) {
+        if (bg && !CGRectEqualToRect(bg.frame, self.view.bounds)) {
             bg.frame = self.view.bounds;
         }
-        CAGradientLayer *cyber = SHFindOrCreateCyberLayer(self.view);
-        if (![SHBackgroundMode() isEqualToString:@"cyber_neon"]) {
-            SHRemoveCyberLayer(self.view);
-        } else {
+        if ([SHBackgroundMode() isEqualToString:@"cyber_neon"]) {
+            CAGradientLayer *cyber = SHFindOrCreateCyberLayer(self.view);
             cyber.frame = self.view.bounds;
         }
     }
