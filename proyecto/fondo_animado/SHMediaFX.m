@@ -268,12 +268,6 @@ static NSData *SHGetCachedOrFetchMediaData(NSString *rawUrl) {
 }
 
 static UIImage *SHCustomLogoImage(void) {
-    NSString *logoUrl = SHCfgString(@"logoUrl", @"SHLogoURL", @"");
-    NSData *remote = SHGetCachedOrFetchMediaData(logoUrl);
-    if (remote.length > 0) {
-        UIImage *img = [UIImage imageWithData:remote];
-        if (img) return img;
-    }
     NSURL *bundled = [[NSBundle mainBundle] URLForResource:@"sh_custom_logo" withExtension:@"png"];
     if (bundled) {
         NSData *d = [NSData dataWithContentsOfURL:bundled];
@@ -281,6 +275,12 @@ static UIImage *SHCustomLogoImage(void) {
             UIImage *img = [UIImage imageWithData:d];
             if (img) return img;
         }
+    }
+    NSString *logoUrl = SHCfgString(@"logoUrl", @"SHLogoURL", @"");
+    NSData *remote = SHGetCachedOrFetchMediaData(logoUrl);
+    if (remote.length > 0) {
+        UIImage *img = [UIImage imageWithData:remote];
+        if (img) return img;
     }
     return nil;
 }
@@ -414,7 +414,16 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
     }
 
     if (!existing) {
-        existing = SHCreateGifView(rootView.bounds);
+        if (isCustom) {
+            existing = [[UIImageView alloc] initWithFrame:rootView.bounds];
+            existing.contentMode = UIViewContentModeScaleAspectFill;
+            existing.clipsToBounds = YES;
+            existing.userInteractionEnabled = NO;
+            existing.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            existing.backgroundColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.048 alpha:1.0];
+        } else {
+            existing = SHCreateGifView(rootView.bounds);
+        }
         existing.tag = kSHLicGifTag;
         existing.alpha = isLoginScreen ? 0.90f : 0.85f;
         existing.layer.zPosition = -5.0f;
@@ -433,15 +442,16 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
     }
 
     if (isCustom) {
-        NSString *bgUrl = SHCfgString(@"backgroundUrl", @"SHBgURL", @"");
-        NSData *customData = SHGetCachedOrFetchMediaData(bgUrl);
-        if (!customData) {
-            NSURL *uGif = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"gif"];
-            if (uGif) customData = [NSData dataWithContentsOfURL:uGif];
-        }
+        NSData *customData = nil;
+        NSURL *uGif = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"gif"];
+        if (uGif) customData = [NSData dataWithContentsOfURL:uGif];
         if (!customData) {
             NSURL *uPng = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"png"];
             if (uPng) customData = [NSData dataWithContentsOfURL:uPng];
+        }
+        if (!customData) {
+            NSString *bgUrl = SHCfgString(@"backgroundUrl", @"SHBgURL", @"");
+            customData = SHGetCachedOrFetchMediaData(bgUrl);
         }
         if (customData.length > 12) {
             const uint8_t *b = (const uint8_t *)customData.bytes;
@@ -580,12 +590,24 @@ static NSString *SHBuildConfigID(void) {
     return nil;
 }
 
-static NSDictionary *SHLiveConfigDict(void) {
-    NSDictionary *cached = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kSHRemoteCfgDefaultsKey];
-    if ([cached isKindOfClass:[NSDictionary class]] && cached.count > 0) {
-        return cached;
+static NSString *SHScopedRemoteCfgDefaultsKey(void) {
+    NSString *cid = SHBuildConfigID();
+    if (cid.length > 0) {
+        return [NSString stringWithFormat:@"%@_%@", kSHRemoteCfgDefaultsKey, cid];
     }
+    return [NSString stringWithFormat:@"%@_global", kSHRemoteCfgDefaultsKey];
+}
+
+static NSDictionary *SHLiveConfigDict(void) {
     NSDictionary *bundled = SHBundledBuildConfig();
+    NSDictionary *cached = [[NSUserDefaults standardUserDefaults] dictionaryForKey:SHScopedRemoteCfgDefaultsKey()];
+    if ([cached isKindOfClass:[NSDictionary class]] && cached.count > 0) {
+        NSString *wantId = SHBuildConfigID() ?: @"global";
+        NSString *gotId = [cached[@"configId"] isKindOfClass:[NSString class]] ? cached[@"configId"] : @"";
+        if ([gotId isEqualToString:wantId]) {
+            return cached;
+        }
+    }
     if (bundled.count > 0) return bundled;
     return @{};
 }
@@ -1336,6 +1358,12 @@ static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *d
 
 static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen) {
     if (!v || v.tag == kSHLicGifTag || v.tag == kSHAjustesCardTag) return;
+    static BOOL sApplyingTheme = NO;
+    BOOL isRootCall = NO;
+    if (!sApplyingTheme) {
+        sApplyingTheme = YES;
+        isRootCall = YES;
+    }
 
     NSString *contactType = SHContactType();
     NSString *appName = SHAppDisplayName();
@@ -1438,6 +1466,9 @@ static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen) {
     for (UIView *sub in v.subviews) {
         SHApplyLiveThemeToView(sub, isLoginScreen);
     }
+    if (isRootCall) {
+        sApplyingTheme = NO;
+    }
 }
 
 static void SHRefreshAllActiveUI(void) {
@@ -1511,8 +1542,12 @@ static void SHFetchRemoteConfigAsync(void) {
         NSDictionary *dict = (NSDictionary *)obj;
         if (![dict[@"features"] isKindOfClass:[NSArray class]]) return;
 
+        NSString *wantId = cid.length > 0 ? cid : @"global";
+        NSString *gotId = [dict[@"configId"] isKindOfClass:[NSString class]] ? dict[@"configId"] : @"";
+        if (![gotId isEqualToString:wantId]) return;
+
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud setObject:dict forKey:kSHRemoteCfgDefaultsKey];
+        [ud setObject:dict forKey:SHScopedRemoteCfgDefaultsKey()];
         [ud synchronize];
 
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1556,11 +1591,8 @@ static BOOL SHViewTreeHasGifOverlay(UIView *v) {
 
 static BOOL SHShouldHideMainInterface(void) {
     if (gSHGateDismissed) return NO;
-    UIViewController *lic = gSHLicVC;
-    if (lic && lic.isViewLoaded && lic.view.window && !lic.view.window.hidden && lic.view.window.alpha > 0.05f) {
-        return YES;
-    }
-    return NO;
+    if (gSHGateShowing) return YES;
+    return (SHActiveLicenseKey().length == 0);
 }
 
 static void SHApplyMainHiddenState(UIViewController *vc) {
@@ -1882,10 +1914,27 @@ static NSNumber *SHVerifyWithVercelPanel(NSString *rawKey, NSString * __autorele
     return @(valid);
 }
 
+static UIWindowScene *SHFallbackWindowScene(void) {
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *anyScene = nil;
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if (![s isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *ws = (UIWindowScene *)s;
+            if (ws.activationState == UISceneActivationStateForegroundActive) return ws;
+            if (!anyScene || ws.activationState == UISceneActivationStateForegroundInactive) {
+                anyScene = ws;
+            }
+        }
+        return anyScene;
+    }
+    return nil;
+}
+
 static void SHHookLicenseClasses(void) {
     static BOOL didHookStatus   = NO;
     static BOOL didHookDismiss  = NO;
     static BOOL didHookPresent  = NO;
+    static BOOL didHookScene    = NO;
     static BOOL didHookKeyAuth  = NO;
     static BOOL didHookSetTab   = NO;
 
@@ -2041,6 +2090,19 @@ static void SHHookLicenseClasses(void) {
 
     Class gateCls = NSClassFromString(@"SHGate");
     if (gateCls) {
+        if (!didHookScene) {
+            SEL asel = NSSelectorFromString(@"activeScene");
+            Method am = class_getInstanceMethod(gateCls, asel);
+            if (am) {
+                didHookScene = YES;
+                id (*origScene)(id, SEL) = (id (*)(id, SEL))method_getImplementation(am);
+                method_setImplementation(am, imp_implementationWithBlock(^id(id selfObj) {
+                    id sc = origScene ? origScene(selfObj, asel) : nil;
+                    return sc ?: SHFallbackWindowScene();
+                }));
+            }
+        }
+
         if (!didHookPresent) {
             SEL psel = NSSelectorFromString(@"presentGateWithScene:");
             Method pm = class_getInstanceMethod(gateCls, psel);
@@ -2048,10 +2110,25 @@ static void SHHookLicenseClasses(void) {
                 didHookPresent = YES;
                 void (*origPresent)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(pm);
                 IMP pimp = imp_implementationWithBlock(^(id selfObj, id scene) {
+                    id targetScene = scene ?: SHFallbackWindowScene();
                     gSHGateShowing = YES;
                     gSHGateDismissed = NO;
+                    SHApplyMainHiddenState(gSHLealHost);
                     SHApplyMainHiddenState(gSHLealVC);
-                    if (origPresent) origPresent(selfObj, psel, scene);
+                    if (origPresent) origPresent(selfObj, psel, targetScene);
+                    if ([selfObj respondsToSelector:NSSelectorFromString(@"window")]) {
+                        id win = [selfObj valueForKey:@"window"];
+                        if ([win isKindOfClass:[UIWindow class]]) {
+                            UIWindow *w = (UIWindow *)win;
+                            if (@available(iOS 13.0, *)) {
+                                if (!w.windowScene && targetScene) {
+                                    w.windowScene = (UIWindowScene *)targetScene;
+                                }
+                            }
+                            w.hidden = NO;
+                            [w makeKeyAndVisible];
+                        }
+                    }
                     if ([selfObj respondsToSelector:NSSelectorFromString(@"gateVC")]) {
                         id vc = [selfObj valueForKey:@"gateVC"];
                         if ([vc isKindOfClass:[UIViewController class]] && ((UIViewController *)vc).isViewLoaded) {
@@ -2079,6 +2156,26 @@ static void SHHookLicenseClasses(void) {
                 method_setImplementation(dm, dimp);
             }
         }
+    }
+}
+
+static void SHEnsureGateVisibleIfNeeded(void) {
+    if (gSHGateDismissed || SHActiveLicenseKey().length > 0) return;
+    UIViewController *lic = gSHLicVC;
+    if (lic && lic.isViewLoaded && lic.view.window && !lic.view.window.hidden && lic.view.window.alpha > 0.05f) {
+        return;
+    }
+    Class gCls = NSClassFromString(@"SHGate");
+    if (!gCls) return;
+    Method sm = class_getClassMethod(gCls, NSSelectorFromString(@"shared"));
+    if (!sm) return;
+    id (*fnShared)(id, SEL) = (id (*)(id, SEL))method_getImplementation(sm);
+    id gate = fnShared((id)gCls, NSSelectorFromString(@"shared"));
+    if (!gate) return;
+    Method tm = class_getInstanceMethod(gCls, NSSelectorFromString(@"start"));
+    if (tm) {
+        void (*fnStart)(id, SEL) = (void (*)(id, SEL))method_getImplementation(tm);
+        fnStart(gate, NSSelectorFromString(@"start"));
     }
 }
 
@@ -2117,21 +2214,23 @@ static void SHHookLicenseClasses(void) {
                 SHRecordAuthEvent(@"SESSION", SHActiveLicenseKey());
             }
             [[SHAudioFX shared] startBGM];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                Class gCls = NSClassFromString(@"SHGate");
-                if (gCls && !gSHGateDismissed && !gSHLicVC) {
-                    Method sm = class_getClassMethod(gCls, NSSelectorFromString(@"shared"));
-                    if (sm) {
-                        id (*fnShared)(id, SEL) = (id (*)(id, SEL))method_getImplementation(sm);
-                        id gate = fnShared((id)gCls, NSSelectorFromString(@"shared"));
-                        Method tm = gate ? class_getInstanceMethod(gCls, NSSelectorFromString(@"start")) : NULL;
-                        if (gate && tm) {
-                            void (*fnStart)(id, SEL) = (void (*)(id, SEL))method_getImplementation(tm);
-                            fnStart(gate, NSSelectorFromString(@"start"));
-                        }
-                    }
-                }
+                SHEnsureGateVisibleIfNeeded();
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                SHEnsureGateVisibleIfNeeded();
+            });
+        }];
+
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(__unused NSNotification *note) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                SHEnsureGateVisibleIfNeeded();
             });
         }];
 
