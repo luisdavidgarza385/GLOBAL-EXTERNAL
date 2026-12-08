@@ -138,10 +138,10 @@ static void SHStartSecurityWatchdog(void) {
 // GIF Loader & Remote Media Cache (ImageIO + NSURLSession + Dynamic Theme BG)
 // ---------------------------------------------------------------------------
 
-static void SHParseGifData(NSData *data, NSArray<UIImage *> **outFrames, double *outDuration) {
-    if (!data || data.length == 0) return;
+static NSArray<UIImage *> *SHParseGifData(NSData *data, double *outDuration) {
+    if (!data || data.length == 0) return nil;
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-    if (!src) return;
+    if (!src) return nil;
 
     size_t count = CGImageSourceGetCount(src);
     NSMutableArray<UIImage *> *frames = [NSMutableArray arrayWithCapacity:count];
@@ -176,9 +176,10 @@ static void SHParseGifData(NSData *data, NSArray<UIImage *> **outFrames, double 
 
     if (frames.count > 0) {
         if (totalDuration <= 0.05) totalDuration = frames.count * 0.08;
-        if (outFrames) *outFrames = [frames copy];
         if (outDuration) *outDuration = totalDuration;
+        return [frames copy];
     }
+    return nil;
 }
 
 static NSString *SHResolveMediaURLString(NSString *raw) {
@@ -282,7 +283,7 @@ static UIImage *SHCustomLogoImage(void) {
     return nil;
 }
 
-static void SHGetGifFramesAndDuration(NSArray<UIImage *> **outFrames, double *outDuration) {
+static NSArray<UIImage *> *SHGetGifFramesAndDuration(double *outDuration) {
     static NSArray<UIImage *> *sFrames = nil;
     static double sDuration = 0.88;
     static dispatch_once_t once;
@@ -291,11 +292,13 @@ static void SHGetGifFramesAndDuration(NSArray<UIImage *> **outFrames, double *ou
         if (!url) return;
         NSData *d = [NSData dataWithContentsOfURL:url];
         if (d.length > 0) {
-            SHParseGifData(d, &sFrames, &sDuration);
+            double dur = 0.88;
+            sFrames = SHParseGifData(d, &dur);
+            if (sFrames.count > 0) sDuration = dur;
         }
     });
-    if (outFrames) *outFrames = sFrames;
     if (outDuration) *outDuration = sDuration;
+    return sFrames;
 }
 
 static UIImageView *SHCreateGifView(CGRect frame) {
@@ -305,9 +308,8 @@ static UIImageView *SHCreateGifView(CGRect frame) {
     iv.userInteractionEnabled = NO;
     iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
-    NSArray<UIImage *> *frames = nil;
     double dur = 0.88;
-    SHGetGifFramesAndDuration(&frames, &dur);
+    NSArray<UIImage *> *frames = SHGetGifFramesAndDuration(&dur);
     if (frames.count > 0) {
         iv.image = frames.firstObject;
         iv.animationImages = frames;
@@ -442,9 +444,8 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             const uint8_t *b = (const uint8_t *)customData.bytes;
             BOOL looksGif = (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8');
             if (looksGif) {
-                NSArray<UIImage *> *frames = nil;
                 double dur = 0.88;
-                SHParseGifData(customData, &frames, &dur);
+                NSArray<UIImage *> *frames = SHParseGifData(customData, &dur);
                 if (frames.count > 0) {
                     existing.image = frames.firstObject;
                     existing.animationImages = frames;
@@ -462,9 +463,8 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             }
         }
     } else {
-        NSArray<UIImage *> *frames = nil;
         double dur = 0.88;
-        SHGetGifFramesAndDuration(&frames, &dur);
+        NSArray<UIImage *> *frames = SHGetGifFramesAndDuration(&dur);
         if (frames.count > 0 && existing.animationImages.count != frames.count) {
             existing.image = frames.firstObject;
             existing.animationImages = frames;
