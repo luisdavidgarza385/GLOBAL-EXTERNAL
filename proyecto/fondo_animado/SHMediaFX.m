@@ -14,13 +14,20 @@
 
 static const void *kSHIsBgImgKey    = &kSHIsBgImgKey;
 static const void *kSHGifOverlayKey = &kSHGifOverlayKey;
+static const void *kSHFeatureTagKey = &kSHFeatureTagKey;
 static const NSInteger kSHLicGifTag      = 3106901;
 static const NSInteger kSHAjustesCardTag = 3106902;
 
-static NSString *const kSHAuthLogDefaultsKey   = @"SHFX_AUTH_LOG";
-static NSString *const kSHKeyExpiryDefaultsKey = @"SHFX_KEY_EXPIRY";
-static NSString *const kSHKeySubDefaultsKey    = @"SHFX_KEY_SUB";
-static NSString *const kSHKeyActAtDefaultsKey  = @"SHFX_KEY_ACT_AT";
+static NSString *const kSHAuthLogDefaultsKey     = @"SHFX_AUTH_LOG";
+static NSString *const kSHKeyExpiryDefaultsKey   = @"SHFX_KEY_EXPIRY";
+static NSString *const kSHKeySubDefaultsKey      = @"SHFX_KEY_SUB";
+static NSString *const kSHKeyActAtDefaultsKey    = @"SHFX_KEY_ACT_AT";
+static NSString *const kSHRemoteCfgDefaultsKey   = @"SHFX_REMOTE_CFG_CACHE";
+static NSString *const kSHKeyMaxDevDefaultsKey   = @"SHFX_KEY_MAXDEV_COUNT";
+static NSString *const kSHKeyUsedDevDefaultsKey  = @"SHFX_KEY_USEDDEV_COUNT";
+static NSString *const kSHKeySourceDefaultsKey   = @"SHFX_KEY_SOURCE";
+static NSString *const kSHPanelKeyCacheKey       = @"SHFX_PANEL_KEY_CACHE";
+static NSString *const kSHDefaultPanelURL        = @"https://star-hacks-panel.vercel.app";
 
 static BOOL gSHGateDismissed = NO;
 static BOOL gSHGateShowing   = NO;
@@ -28,6 +35,11 @@ static BOOL gSHBootReady     = NO;
 static __weak UIViewController *gSHLealHost = nil;
 static __weak UIViewController *gSHLealVC   = nil;
 static __weak UIViewController *gSHLicVC    = nil;
+static __weak UIViewController *gSHLealSet  = nil;
+
+static void SHRefreshAllActiveUI(void);
+static void SHApplyRemoteFeaturesToLealVC(UIViewController *vc);
+static void SHInjectAjustesIntoVC(UIViewController *vc);
 
 // ---------------------------------------------------------------------------
 // ESign-Compatible Runtime Protections (no false positives on re-signing)
@@ -190,12 +202,16 @@ static UIImageView *SHCreateGifView(CGRect frame) {
 static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
     if (!rootView) return;
 
-    rootView.backgroundColor = [UIColor blackColor];
+    rootView.backgroundColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.045 alpha:1.0];
+
+    NSString *bgMode = SHBackgroundMode();
+    BOOL gifAllowed = SHIsFeatureEnabled(@"Pink Love GIF") &&
+                      (![bgMode isEqualToString:@"obsidian"] && ![bgMode isEqualToString:@"cyber_neon"]);
 
     // Push any original gradient layers behind the animated GIF and dim them so GIF pops
     for (CALayer *layer in [rootView.layer.sublayers copy]) {
         if ([layer isKindOfClass:[CAGradientLayer class]]) {
-            layer.opacity = isLoginScreen ? 0.14f : 0.18f;
+            layer.opacity = gifAllowed ? (isLoginScreen ? 0.14f : 0.18f) : 0.35f;
             layer.zPosition = -50.0f;
         }
     }
@@ -207,24 +223,32 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             sub.backgroundColor = [UIColor clearColor];
             for (CALayer *l in sub.layer.sublayers) {
                 if ([l isKindOfClass:[CAGradientLayer class]]) {
-                    l.opacity = 0.12f;
+                    l.opacity = gifAllowed ? 0.12f : 0.30f;
                 }
             }
         } else if (sub.tag != kSHLicGifTag) {
             for (CALayer *l in sub.layer.sublayers) {
                 if ([l isKindOfClass:[CAGradientLayer class]]) {
-                    l.opacity = 0.14f;
+                    l.opacity = gifAllowed ? 0.14f : 0.30f;
                 }
             }
             if (isLoginScreen &&
                 sub.bounds.size.width >= rootView.bounds.size.width * 0.85 &&
                 sub.bounds.size.height >= rootView.bounds.size.height * 0.85) {
-                sub.alpha = 0.15f;
+                sub.alpha = gifAllowed ? 0.15f : 0.45f;
             }
         }
     }
 
     UIImageView *existing = (UIImageView *)[rootView viewWithTag:kSHLicGifTag];
+    if (!gifAllowed) {
+        if (existing) {
+            [existing stopAnimating];
+            existing.hidden = YES;
+        }
+        return;
+    }
+
     if (!existing) {
         existing = SHCreateGifView(rootView.bounds);
         existing.tag = kSHLicGifTag;
@@ -244,6 +268,7 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
             [rootView insertSubview:existing atIndex:0];
         }
     }
+    existing.hidden = NO;
     existing.frame = rootView.bounds;
     if (!existing.isAnimating && existing.animationImages.count > 0) {
         [existing startAnimating];
@@ -309,6 +334,140 @@ static void SHRecordAuthEvent(NSString *status, NSString *keyUsed) {
     }
 }
 
+static NSString *SHPanelBaseURL(void) {
+    NSString *u = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHPanelURL"];
+    if ([u isKindOfClass:[NSString class]] && [u hasPrefix:@"http"]) {
+        while ([u hasSuffix:@"/"]) u = [u substringToIndex:u.length - 1];
+        return u;
+    }
+    return kSHDefaultPanelURL;
+}
+
+static NSDictionary *SHBundledBuildConfig(void) {
+    static NSDictionary *sBundled = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURL *u = [[NSBundle mainBundle] URLForResource:@"SHBuildConfig" withExtension:@"json"];
+        if (u) {
+            NSData *d = [NSData dataWithContentsOfURL:u];
+            if (d) {
+                id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                if ([obj isKindOfClass:[NSDictionary class]]) {
+                    sBundled = (NSDictionary *)obj;
+                }
+            }
+        }
+        if (!sBundled) sBundled = @{};
+    });
+    return sBundled;
+}
+
+static NSString *SHBuildConfigID(void) {
+    NSString *cid = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHConfigID"];
+    if ([cid isKindOfClass:[NSString class]] && cid.length > 0) return cid;
+    id b = SHBundledBuildConfig()[@"configId"];
+    if ([b isKindOfClass:[NSString class]] && ((NSString *)b).length > 0 && ![b isEqualToString:@"global"]) {
+        return (NSString *)b;
+    }
+    return nil;
+}
+
+static NSDictionary *SHLiveConfigDict(void) {
+    NSDictionary *cached = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kSHRemoteCfgDefaultsKey];
+    if ([cached isKindOfClass:[NSDictionary class]] && cached.count > 0) {
+        return cached;
+    }
+    NSDictionary *bundled = SHBundledBuildConfig();
+    if (bundled.count > 0) return bundled;
+    return @{};
+}
+
+static NSString *SHCfgString(NSString *cfgKey, NSString *plistKey, NSString *fallback) {
+    NSDictionary *cfg = SHLiveConfigDict();
+    id v = cfg[cfgKey];
+    if ([v isKindOfClass:[NSString class]] && ((NSString *)v).length > 0) {
+        return (NSString *)v;
+    }
+    if (plistKey.length > 0) {
+        id pv = [[NSBundle mainBundle] objectForInfoDictionaryKey:plistKey];
+        if ([pv isKindOfClass:[NSString class]] && ((NSString *)pv).length > 0) {
+            return (NSString *)pv;
+        }
+    }
+    return fallback;
+}
+
+static NSString *SHAppDisplayName(void) {
+    return SHCfgString(@"appName", @"CFBundleDisplayName", @"STAR HACKS");
+}
+
+static NSString *SHDeveloperDisplayName(void) {
+    return SHCfgString(@"developerName", @"SHDeveloper", @"STAR HACKS DEV");
+}
+
+static UIColor *SHColorFromHexString(NSString *hex, UIColor *fallback) {
+    if (![hex isKindOfClass:[NSString class]] || hex.length < 6) return fallback;
+    NSString *clean = [[hex stringByReplacingOccurrencesOfString:@"#" withString:@""]
+                       stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (clean.length != 6) return fallback;
+    unsigned int rgb = 0;
+    NSScanner *sc = [NSScanner scannerWithString:clean];
+    if (![sc scanHexInt:&rgb]) return fallback;
+    CGFloat r = ((rgb >> 16) & 0xFF) / 255.0;
+    CGFloat g = ((rgb >> 8) & 0xFF) / 255.0;
+    CGFloat b = (rgb & 0xFF) / 255.0;
+    return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+
+static UIColor *SHLiveAccentColor(void) {
+    NSString *hex = SHCfgString(@"accentColor", @"SHAccentColor", @"#FF3B8D");
+    return SHColorFromHexString(hex, [UIColor colorWithRed:1.0 green:0.24 blue:0.42 alpha:1.0]);
+}
+
+static NSString *SHBackgroundMode(void) {
+    return SHCfgString(@"backgroundMode", @"SHBgMode", @"pink_love_gif");
+}
+
+static NSString *SHContactType(void) {
+    return SHCfgString(@"contactType", @"SHContactType", @"both");
+}
+
+static NSSet<NSString *> *SHEnabledFeaturesSetOrNil(void) {
+    NSDictionary *cfg = SHLiveConfigDict();
+    id feats = cfg[@"features"];
+    if ([feats isKindOfClass:[NSArray class]]) {
+        NSMutableSet *s = [NSMutableSet set];
+        for (id item in (NSArray *)feats) {
+            if ([item isKindOfClass:[NSString class]]) [s addObject:(NSString *)item];
+        }
+        return [s copy];
+    }
+    NSString *plistFeats = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHFeatures"];
+    if ([plistFeats isKindOfClass:[NSString class]] && plistFeats.length > 0) {
+        NSMutableSet *s = [NSMutableSet set];
+        for (NSString *part in [plistFeats componentsSeparatedByString:@","]) {
+            NSString *t = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (t.length > 0) [s addObject:t];
+        }
+        return [s copy];
+    }
+    return nil;
+}
+
+static BOOL SHIsFeatureEnabled(NSString *featureId) {
+    NSSet<NSString *> *set = SHEnabledFeaturesSetOrNil();
+    if (!set) return YES; // Antes de recibir lista remota, todo habilitado
+    return [set containsObject:featureId];
+}
+
+static NSString *SHWhatsAppURLString(void) {
+    return SHCfgString(@"whatsappUrl", @"SHWhatsApp", @"https://api.whatsapp.com/send?phone=%2B50232509982");
+}
+
+static NSString *SHDiscordURLString(void) {
+    return SHCfgString(@"discordUrl", @"SHDiscord", @"https://discord.gg/WRhZvHGV3R");
+}
+
 static NSString *SHRemainingDaysText(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *key = SHActiveLicenseKey();
@@ -327,7 +486,11 @@ static NSString *SHRemainingDaysText(void) {
         return [NSString stringWithFormat:@"%d días, %dh", days, hrs];
     }
 
-    return key.length > 0 ? @"Activa (KeyAuth)" : @"Sin licencia";
+    NSString *src = [ud stringForKey:kSHKeySourceDefaultsKey];
+    if (key.length > 0) {
+        return [src isEqualToString:@"Panel"] ? @"Activa (Panel)" : @"Activa (KeyAuth)";
+    }
+    return @"Sin licencia";
 }
 
 static NSString *SHDevicesAllowanceText(void) {
@@ -337,17 +500,14 @@ static NSString *SHDevicesAllowanceText(void) {
     if (sharedKey.length > 0 && [[key uppercaseString] isEqualToString:[sharedKey uppercaseString]]) {
         return @"1 conectado · Multi-dispositivo";
     }
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSInteger maxDev = [ud integerForKey:kSHKeyMaxDevDefaultsKey];
+    NSInteger usedDev = [ud integerForKey:kSHKeyUsedDevDefaultsKey];
+    if (maxDev > 0) {
+        return [NSString stringWithFormat:@"%ld / %ld conectado (Panel HWID)",
+                (long)MAX(usedDev, 1), (long)maxDev];
+    }
     return @"1 / 1 conectado (HWID Lock)";
-}
-
-static NSString *SHWhatsAppURLString(void) {
-    NSString *u = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHWhatsApp"];
-    return u.length ? u : @"https://api.whatsapp.com/send?phone=%2B50232509982";
-}
-
-static NSString *SHDiscordURLString(void) {
-    NSString *u = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHDiscord"];
-    return u.length ? u : @"https://discord.gg/WRhZvHGV3R";
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +543,12 @@ static NSString *SHDiscordURLString(void) {
 }
 
 - (void)startBGM {
+    if (!SHIsFeatureEnabled(@"Audio FX")) {
+        if (self.bgmPlayer && self.bgmPlayer.isPlaying) {
+            [self.bgmPlayer pause];
+        }
+        return;
+    }
     if (self.bgmPlayer) {
         if (!self.bgmPlayer.isPlaying) [self.bgmPlayer play];
         return;
@@ -400,6 +566,7 @@ static NSString *SHDiscordURLString(void) {
 }
 
 - (void)playSoundNamed:(NSString *)name {
+    if (!SHIsFeatureEnabled(@"Audio FX")) return;
     NSURL *url = [[NSBundle mainBundle] URLForResource:name withExtension:@"wav"];
     if (!url) return;
     [self configureSession];
@@ -480,8 +647,13 @@ static NSString *SHDiscordURLString(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud removeObjectForKey:@"SHR_LICENSE_KEY"];
     [ud removeObjectForKey:@"SHLic.license.key"];
+    [ud removeObjectForKey:@"verdict.license.key"];
     [ud removeObjectForKey:kSHKeyExpiryDefaultsKey];
     [ud removeObjectForKey:kSHKeySubDefaultsKey];
+    [ud removeObjectForKey:kSHKeyMaxDevDefaultsKey];
+    [ud removeObjectForKey:kSHKeyUsedDevDefaultsKey];
+    [ud removeObjectForKey:kSHKeySourceDefaultsKey];
+    [ud removeObjectForKey:kSHPanelKeyCacheKey];
     [ud synchronize];
     SHRecordAuthEvent(@"LOGOUT", SHActiveLicenseKey());
 
@@ -551,13 +723,14 @@ static UIButton *SHMakePillButton(NSString *title, UIColor *accent, SEL action) 
 static UIView *SHBuildAjustesAuthCard(UIViewController *vc) {
     [SHAjustesActions shared].hostVC = vc;
 
+    UIColor *accent = SHLiveAccentColor();
     UIView *card = [UIView new];
     card.tag = kSHAjustesCardTag;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.backgroundColor = [UIColor colorWithRed:0.07 green:0.04 blue:0.08 alpha:0.86];
     card.layer.cornerRadius = 14.0;
     card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [UIColor colorWithRed:1.0 green:0.24 blue:0.42 alpha:0.45].CGColor;
+    card.layer.borderColor = [accent colorWithAlphaComponent:0.50].CGColor;
 
     UIStackView *v = [UIStackView new];
     v.translatesAutoresizingMaskIntoConstraints = NO;
@@ -573,10 +746,12 @@ static UIView *SHBuildAjustesAuthCard(UIViewController *vc) {
     ]];
 
     UILabel *hdr = [UILabel new];
-    hdr.text = @"STAR HACKS · AUTH & LICENCIA";
+    hdr.text = [NSString stringWithFormat:@"%@ · AUTH & LICENCIA", [SHAppDisplayName() uppercaseString]];
     hdr.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightHeavy];
-    hdr.textColor = [UIColor colorWithRed:1.0 green:0.32 blue:0.48 alpha:1.0];
+    hdr.textColor = accent;
     [v addArrangedSubview:hdr];
+
+    [v addArrangedSubview:SHMakeKVRow(@"Developer", SHDeveloperDisplayName(), [UIColor colorWithWhite:0.92 alpha:1.0])];
 
     NSString *key = SHActiveLicenseKey();
     BOOL active = (key.length > 0);
@@ -636,20 +811,28 @@ static UIView *SHBuildAjustesAuthCard(UIViewController *vc) {
     [utilRow addArrangedSubview:SHMakePillButton(@"Cambiar Key", [UIColor colorWithRed:1.0 green:0.35 blue:0.42 alpha:1.0], @selector(tapResetLicense))];
     [v addArrangedSubview:utilRow];
 
-    // Community links row ("WhatsApp y Discord - los dos del inicio")
-    UILabel *socTitle = [UILabel new];
-    socTitle.text = @"SOPORTE & COMUNIDAD";
-    socTitle.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
-    socTitle.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
-    [v addArrangedSubview:socTitle];
+    NSString *contactType = SHContactType();
+    if (![contactType isEqualToString:@"none"]) {
+        UILabel *socTitle = [UILabel new];
+        socTitle.text = @"SOPORTE & COMUNIDAD";
+        socTitle.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+        socTitle.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+        [v addArrangedSubview:socTitle];
 
-    UIStackView *socRow = [UIStackView new];
-    socRow.axis = UILayoutConstraintAxisHorizontal;
-    socRow.distribution = UIStackViewDistributionFillEqually;
-    socRow.spacing = 8.0;
-    [socRow addArrangedSubview:SHMakePillButton(@"WhatsApp", [UIColor colorWithRed:0.20 green:0.86 blue:0.45 alpha:1.0], @selector(tapWhatsApp))];
-    [socRow addArrangedSubview:SHMakePillButton(@"Discord", [UIColor colorWithRed:0.45 green:0.52 blue:1.0 alpha:1.0], @selector(tapDiscord))];
-    [v addArrangedSubview:socRow];
+        UIStackView *socRow = [UIStackView new];
+        socRow.axis = UILayoutConstraintAxisHorizontal;
+        socRow.distribution = UIStackViewDistributionFillEqually;
+        socRow.spacing = 8.0;
+        if ([contactType isEqualToString:@"whatsapp"] || [contactType isEqualToString:@"both"]) {
+            [socRow addArrangedSubview:SHMakePillButton(@"WhatsApp", [UIColor colorWithRed:0.20 green:0.86 blue:0.45 alpha:1.0], @selector(tapWhatsApp))];
+        }
+        if ([contactType isEqualToString:@"discord"] || [contactType isEqualToString:@"both"]) {
+            [socRow addArrangedSubview:SHMakePillButton(@"Discord", [UIColor colorWithRed:0.45 green:0.52 blue:1.0 alpha:1.0], @selector(tapDiscord))];
+        }
+        if (socRow.arrangedSubviews.count > 0) {
+            [v addArrangedSubview:socRow];
+        }
+    }
 
     return card;
 }
@@ -679,6 +862,7 @@ static UIScrollView *SHFindScrollViewInView(UIView *v) {
 
 static void SHInjectAjustesIntoVC(UIViewController *vc) {
     if (!vc || !vc.isViewLoaded) return;
+    gSHLealSet = vc;
     if ([vc.view viewWithTag:kSHAjustesCardTag]) return;
 
     UIView *card = SHBuildAjustesAuthCard(vc);
@@ -697,6 +881,207 @@ static void SHInjectAjustesIntoVC(UIViewController *vc) {
         [scroll addSubview:card];
         scroll.contentSize = CGSizeMake(scroll.contentSize.width, y + 360.0);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Remote Config Sync (/api/public/config) + Real-Time Feature Kill-Switch
+// ---------------------------------------------------------------------------
+
+static NSString *SHMatchedFeatureIdForText(NSString *rawText) {
+    if (![rawText isKindOfClass:[NSString class]] || rawText.length == 0) return nil;
+    NSString *t = [[rawText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (t.length == 0 || t.length > 48) return nil;
+
+    // Nunca ocultar títulos principales de pestañas o ajustes
+    if ([t isEqualToString:@"aims"] || [t isEqualToString:@"visuals"] ||
+        [t isEqualToString:@"jailbreak"] || [t isEqualToString:@"menu"] ||
+        [t isEqualToString:@"estado"] || [t isEqualToString:@"ajustes"]) {
+        return nil;
+    }
+
+    if ([t containsString:@"144"] || [t containsString:@"fps"]) return @"144 FPS";
+    if ([t containsString:@"aimbody"] || [t containsString:@"body cache"] || [t containsString:@"aim cache"]) return @"Aimbody Cache";
+    if ([t containsString:@"aimhead"] || [t containsString:@"aimcabeza"] || [t isEqualToString:@"head"] || [t containsString:@"cabeza"]) return @"AimHead";
+    if ([t containsString:@"aimcuello"] || [t isEqualToString:@"cuello"]) return @"AimCuello";
+    if ([t containsString:@"aimdrag"] || [t isEqualToString:@"drag"]) return @"AimDrag";
+    if ([t containsString:@"aimlock"]) return @"AIMLOCK";
+    if ([t containsString:@"aimpecho"] || [t isEqualToString:@"pecho"]) return @"AimPecho";
+    if ([t containsString:@"holo armas verde"]) return @"Holo Armas Verde";
+    if ([t containsString:@"holo armas rosa"]) return @"Holo Armas Rosa";
+    if ([t containsString:@"reset guest"]) return @"Reset Guest";
+    if ([t isEqualToString:@"original"] || [t containsString:@"restaurar"] || [t containsString:@"modo original"]) return @"Original";
+    return nil;
+}
+
+static NSString *SHDirectTextSignature(UIView *v, NSInteger depth) {
+    if ([v isKindOfClass:[UIButton class]]) {
+        NSString *bt = ((UIButton *)v).currentTitle ?: ((UIButton *)v).titleLabel.text;
+        NSString *m = SHMatchedFeatureIdForText(bt);
+        if (m) return m;
+    }
+    if ([v isKindOfClass:[UILabel class]]) {
+        NSString *m = SHMatchedFeatureIdForText(((UILabel *)v).text);
+        if (m) return m;
+    }
+    if (depth >= 2) return nil;
+    for (UIView *sub in v.subviews) {
+        if ([sub isKindOfClass:[UIScrollView class]]) continue;
+        NSString *m = SHDirectTextSignature(sub, depth + 1);
+        if (m) return m;
+    }
+    return nil;
+}
+
+static void SHFilterFeaturesInView(UIView *v) {
+    if (!v || v.tag == kSHLicGifTag || v.tag == kSHAjustesCardTag) return;
+
+    NSString *taggedFeat = objc_getAssociatedObject(v, kSHFeatureTagKey);
+    if (taggedFeat) {
+        BOOL enabled = SHIsFeatureEnabled(taggedFeat);
+        v.hidden = !enabled;
+        v.userInteractionEnabled = enabled;
+        return;
+    }
+
+    if ([v isKindOfClass:[UIButton class]]) {
+        NSString *m = SHDirectTextSignature(v, 0);
+        if (m) {
+            objc_setAssociatedObject(v, kSHFeatureTagKey, m, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            BOOL enabled = SHIsFeatureEnabled(m);
+            v.hidden = !enabled;
+            v.userInteractionEnabled = enabled;
+            return;
+        }
+    }
+
+    // Fila / tarjeta individual pequeña dentro de LealVC (evita tocar UIScrollView o contenedores grandes)
+    if (![v isKindOfClass:[UIScrollView class]] &&
+        ![v isKindOfClass:[UILabel class]] &&
+        v.bounds.size.height >= 24.0 &&
+        v.bounds.size.height <= 96.0 &&
+        v.bounds.size.width >= 90.0 &&
+        v.subviews.count >= 1 && v.subviews.count <= 8) {
+        NSString *m = SHDirectTextSignature(v, 0);
+        if (m) {
+            objc_setAssociatedObject(v, kSHFeatureTagKey, m, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            BOOL enabled = SHIsFeatureEnabled(m);
+            v.hidden = !enabled;
+            v.userInteractionEnabled = enabled;
+            return;
+        }
+    }
+
+    for (UIView *sub in v.subviews) {
+        SHFilterFeaturesInView(sub);
+    }
+}
+
+static void SHApplyRemoteFeaturesToLealVC(UIViewController *vc) {
+    if (!vc || !vc.isViewLoaded) return;
+    if (!SHEnabledFeaturesSetOrNil()) return;
+    SHFilterFeaturesInView(vc.view);
+}
+
+static void SHApplyLiveBrandingToLicenseView(UIView *v) {
+    if (!v) return;
+    NSString *contactType = SHContactType();
+    NSString *appName = SHAppDisplayName();
+
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)v;
+        NSString *txt = lbl.text ?: @"";
+        NSString *clean = [txt stringByReplacingOccurrencesOfString:@" " withString:@""];
+        if (appName.length > 0 && ![appName isEqualToString:@"STAR HACKS"] && ![appName isEqualToString:@"STAR-HACKS"]) {
+            if ([clean caseInsensitiveCompare:@"STARHACKS"] == NSOrderedSame) {
+                lbl.text = [appName uppercaseString];
+            }
+        }
+    } else if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *btn = (UIButton *)v;
+        NSString *title = [(btn.currentTitle ?: @"") lowercaseString];
+        if ([title containsString:@"discord"]) {
+            btn.hidden = !([contactType isEqualToString:@"discord"] || [contactType isEqualToString:@"both"]);
+        } else if ([title containsString:@"whatsapp"]) {
+            btn.hidden = !([contactType isEqualToString:@"whatsapp"] || [contactType isEqualToString:@"both"]);
+        }
+    }
+
+    for (UIView *sub in v.subviews) {
+        SHApplyLiveBrandingToLicenseView(sub);
+    }
+}
+
+static void SHRefreshAllActiveUI(void) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ SHRefreshAllActiveUI(); });
+        return;
+    }
+    [[SHAudioFX shared] startBGM];
+
+    UIViewController *licVC = gSHLicVC;
+    if (licVC && licVC.isViewLoaded) {
+        SHInstallBgGifInView(licVC.view, YES);
+        SHApplyLiveBrandingToLicenseView(licVC.view);
+    }
+
+    UIViewController *lealVC = gSHLealVC;
+    if (lealVC && lealVC.isViewLoaded) {
+        SHInstallBgGifInView(lealVC.view, NO);
+        SHApplyRemoteFeaturesToLealVC(lealVC);
+    }
+
+    UIViewController *setVC = gSHLealSet;
+    if (setVC && setVC.isViewLoaded) {
+        SHInstallBgGifInView(setVC.view, NO);
+        UIView *oldCard = [setVC.view viewWithTag:kSHAjustesCardTag];
+        if (oldCard) {
+            [oldCard removeFromSuperview];
+        }
+        SHInjectAjustesIntoVC(setVC);
+    }
+}
+
+static void SHFetchRemoteConfigAsync(void) {
+    static BOOL inFlight = NO;
+    if (inFlight) return;
+    inFlight = YES;
+
+    NSString *base = SHPanelBaseURL();
+    NSString *cid = SHBuildConfigID();
+    NSString *urlStr = cid.length > 0
+        ? [NSString stringWithFormat:@"%@/api/public/config?id=%@",
+           base, [cid stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]]]
+        : [NSString stringWithFormat:@"%@/api/public/config", base];
+
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { inFlight = NO; return; }
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:7.0];
+    [req setValue:@"STAR-HACKS-iOS/4.0" forHTTPHeaderField:@"User-Agent"];
+
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req
+                                     completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        inFlight = NO;
+        if (err || !data) return;
+        NSHTTPURLResponse *http = [resp isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)resp : nil;
+        if (http && http.statusCode != 200) return;
+
+        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![obj isKindOfClass:[NSDictionary class]]) return;
+
+        NSDictionary *dict = (NSDictionary *)obj;
+        if (![dict[@"features"] isKindOfClass:[NSArray class]]) return;
+
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setObject:dict forKey:kSHRemoteCfgDefaultsKey];
+        [ud synchronize];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SHRefreshAllActiveUI();
+        });
+    }] resume];
 }
 
 // ---------------------------------------------------------------------------
@@ -864,6 +1249,7 @@ static void SHRevealMainApp(void) {
         SHApplyMainHiddenState(gSHLealHost);
         SHApplyMainHiddenState(gSHLealVC);
         SHInstallBgGifInView(self.view, YES);
+        SHApplyLiveBrandingToLicenseView(self.view);
     } else if ([clsName isEqualToString:@"LealHost"]) {
         gSHLealHost = self;
     } else if ([clsName isEqualToString:@"LealVC"]) {
@@ -872,6 +1258,7 @@ static void SHRevealMainApp(void) {
             SHInstallBgGifInView(self.view, NO);
         }
         SHApplyMainHiddenState(self);
+        SHApplyRemoteFeaturesToLealVC(self);
         // If a saved key exists and the gate did not appear after validation, reveal smoothly
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
@@ -894,8 +1281,10 @@ static void SHRevealMainApp(void) {
         SHApplyMainHiddenState(gSHLealHost);
         SHApplyMainHiddenState(gSHLealVC);
         SHInstallBgGifInView(self.view, YES);
+        SHApplyLiveBrandingToLicenseView(self.view);
     } else if ([clsName isEqualToString:@"LealVC"]) {
         SHApplyMainHiddenState(self);
+        SHApplyRemoteFeaturesToLealVC(self);
     } else if ([clsName isEqualToString:@"LealSet"]) {
         SHInstallBgGifInView(self.view, NO);
         SHInjectAjustesIntoVC(self);
@@ -907,8 +1296,13 @@ static void SHRevealMainApp(void) {
     NSString *clsName = NSStringFromClass([self class]);
     if ([clsName isEqualToString:@"SHLicenseVC"]) {
         SHInstallBgGifInView(self.view, YES);
+        SHApplyLiveBrandingToLicenseView(self.view);
     } else if ([clsName isEqualToString:@"LealSet"]) {
         SHInstallBgGifInView(self.view, NO);
+    } else if ([clsName isEqualToString:@"LealVC"]) {
+        UIView *bg = [self.view viewWithTag:kSHLicGifTag];
+        if (bg) bg.frame = self.view.bounds;
+        SHApplyRemoteFeaturesToLealVC(self);
     } else {
         UIView *bg = [self.view viewWithTag:kSHLicGifTag];
         if (bg) {
@@ -919,10 +1313,157 @@ static void SHRevealMainApp(void) {
 
 @end
 
+static NSNumber *SHVerifyWithVercelPanel(NSString *rawKey, NSString **outMsg, BOOL *outFound) {
+    if (outFound) *outFound = NO;
+    if (![rawKey isKindOfClass:[NSString class]]) return nil;
+
+    NSString *cleanKey = [[rawKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                          stringByReplacingOccurrencesOfString:@" " withString:@""];
+    cleanKey = [[cleanKey stringByReplacingOccurrencesOfString:@"\u00A0" withString:@""] uppercaseString];
+    if (cleanKey.length == 0) return nil;
+
+    // Master key se maneja sin red
+    NSString *sharedKey = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHSharedKey"];
+    if (sharedKey.length > 0 && [cleanKey isEqualToString:[sharedKey uppercaseString]]) {
+        return nil;
+    }
+
+    NSString *base = SHPanelBaseURL();
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/api/public/license/verify", base]];
+    if (!url) return nil;
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:7.0];
+    req.HTTPMethod = @"POST";
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:@"STAR-HACKS-iOS/4.0" forHTTPHeaderField:@"User-Agent"];
+
+    NSDictionary *payload = @{
+        @"key": cleanKey,
+        @"hwid": SHDeviceHWID(),
+        @"configId": SHBuildConfigID() ?: @"global",
+        @"device": [[UIDevice currentDevice] model] ?: @"iPhone",
+    };
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+
+    __block NSData *respData = nil;
+    __block NSError *respErr = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req
+                                     completionHandler:^(NSData *d, __unused NSURLResponse *r, NSError *e) {
+        respData = d;
+        respErr = e;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)));
+
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (respErr || !respData) {
+        // Fallback offline temporal si esta licencia ya fue validada en el panel y aún no expira
+        NSDictionary *cached = [ud dictionaryForKey:kSHPanelKeyCacheKey];
+        if ([cached isKindOfClass:[NSDictionary class]] &&
+            [[cached[@"key"] description] isEqualToString:cleanKey]) {
+            double exp = [cached[@"expires"] doubleValue];
+            if (exp > [[NSDate date] timeIntervalSince1970]) {
+                if (outFound) *outFound = YES;
+                if (outMsg) *outMsg = @"Licencia activa (caché panel).";
+                return @YES;
+            }
+        }
+        return nil;
+    }
+
+    id obj = [NSJSONSerialization JSONObjectWithData:respData options:0 error:nil];
+    if (![obj isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *dict = (NSDictionary *)obj;
+    BOOL found = [dict[@"found"] boolValue];
+    if (outFound) *outFound = found;
+    if (!found) return nil;
+
+    BOOL valid = [dict[@"valid"] boolValue];
+    NSString *msg = [dict[@"message"] isKindOfClass:[NSString class]] ? dict[@"message"] : nil;
+    if (outMsg && msg.length > 0) *outMsg = msg;
+
+    if (valid) {
+        double expEpoch = [dict[@"expiresAtEpoch"] doubleValue];
+        NSInteger maxDev = [dict[@"maxDevices"] integerValue];
+        NSInteger usedDev = [dict[@"usedDevices"] integerValue];
+        if (expEpoch > 1000000000.0) {
+            [ud setDouble:expEpoch forKey:kSHKeyExpiryDefaultsKey];
+        }
+        [ud setInteger:maxDev forKey:kSHKeyMaxDevDefaultsKey];
+        [ud setInteger:usedDev forKey:kSHKeyUsedDevDefaultsKey];
+        [ud setObject:@"Panel" forKey:kSHKeySourceDefaultsKey];
+        [ud setObject:@{
+            @"key": cleanKey,
+            @"expires": @(expEpoch),
+            @"max": @(maxDev),
+            @"used": @(usedDev),
+        } forKey:kSHPanelKeyCacheKey];
+        [ud synchronize];
+    } else {
+        [ud removeObjectForKey:kSHPanelKeyCacheKey];
+        [ud synchronize];
+    }
+
+    return @(valid);
+}
+
 static void SHHookLicenseClasses(void) {
-    static BOOL didHookStatus  = NO;
-    static BOOL didHookDismiss = NO;
-    static BOOL didHookPresent = NO;
+    static BOOL didHookStatus   = NO;
+    static BOOL didHookDismiss  = NO;
+    static BOOL didHookPresent  = NO;
+    static BOOL didHookKeyAuth  = NO;
+    static BOOL didHookSetTab   = NO;
+
+    Class keyAuthCls = NSClassFromString(@"SHKeyAuth");
+    if (keyAuthCls && !didHookKeyAuth) {
+        SEL ksel = NSSelectorFromString(@"validateKey:message:");
+        Method km = class_getClassMethod(keyAuthCls, ksel);
+        if (km) {
+            didHookKeyAuth = YES;
+            BOOL (*origValidate)(id, SEL, NSString *, NSString * __autoreleasing *) =
+                (BOOL (*)(id, SEL, NSString *, NSString * __autoreleasing *))method_getImplementation(km);
+            IMP kimp = imp_implementationWithBlock(^BOOL(id selfObj, NSString *key, NSString * __autoreleasing *outMsg) {
+                NSString *panelMsg = nil;
+                BOOL foundInPanel = NO;
+                NSNumber *panelValid = SHVerifyWithVercelPanel(key, &panelMsg, &foundInPanel);
+                if (foundInPanel && panelValid != nil) {
+                    if (outMsg && panelMsg.length > 0) {
+                        *outMsg = panelMsg;
+                    }
+                    return [panelValid boolValue];
+                }
+                if (origValidate) {
+                    return origValidate(selfObj, ksel, key, outMsg);
+                }
+                if (outMsg) *outMsg = @"Licencia no válida.";
+                return NO;
+            });
+            method_setImplementation(km, kimp);
+        }
+    }
+
+    Class lealCls = NSClassFromString(@"LealVC");
+    if (lealCls && !didHookSetTab) {
+        SEL tsel = NSSelectorFromString(@"setTab:");
+        Method tm = class_getInstanceMethod(lealCls, tsel);
+        if (tm) {
+            didHookSetTab = YES;
+            void (*origSetTab)(id, SEL, NSInteger) =
+                (void (*)(id, SEL, NSInteger))method_getImplementation(tm);
+            IMP timp = imp_implementationWithBlock(^(id selfObj, NSInteger idx) {
+                if (origSetTab) origSetTab(selfObj, tsel, idx);
+                if ([selfObj isKindOfClass:[UIViewController class]]) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        SHApplyRemoteFeaturesToLealVC((UIViewController *)selfObj);
+                    });
+                }
+            });
+            method_setImplementation(tm, timp);
+        }
+    }
 
     Class licVC = NSClassFromString(@"SHLicenseVC");
     if (licVC && !didHookStatus) {
@@ -968,6 +1509,7 @@ static void SHHookLicenseClasses(void) {
                         id vc = [selfObj valueForKey:@"gateVC"];
                         if ([vc isKindOfClass:[UIViewController class]] && ((UIViewController *)vc).isViewLoaded) {
                             SHInstallBgGifInView(((UIViewController *)vc).view, YES);
+                            SHApplyLiveBrandingToLicenseView(((UIViewController *)vc).view);
                         }
                     }
                 });
@@ -1023,6 +1565,7 @@ static void SHHookLicenseClasses(void) {
             SHHookLicenseClasses();
             SHRunSecurityCheck();
             SHStartSecurityWatchdog();
+            SHFetchRemoteConfigAsync();
             if (SHActiveLicenseKey().length > 0) {
                 SHRecordAuthEvent(@"SESSION", SHActiveLicenseKey());
             }
@@ -1034,6 +1577,7 @@ static void SHHookLicenseClasses(void) {
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(__unused NSNotification *note) {
             SHRunSecurityCheck();
+            SHFetchRemoteConfigAsync();
             [[SHAudioFX shared] startBGM];
         }];
     });
