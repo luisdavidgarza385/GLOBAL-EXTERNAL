@@ -77,14 +77,20 @@ jobs:
           name: STAR_HACKS_v4_MEDIA
           path: STAR_HACKS_v4_MEDIA.ipa
 
-      - name: Publish direct IPA download release
+      - name: Publish direct IPA download release (force update)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Eliminar el asset anterior si existe
+          gh release delete-asset v4-media STAR_HACKS_v4_MEDIA.ipa --yes 2>/dev/null || true
+          
+          # Subir el nuevo IPA
           if gh release view v4-media >/dev/null 2>&1; then
             gh release upload v4-media STAR_HACKS_v4_MEDIA.ipa --clobber
+            # Actualizar las notas del release para forzar refresh
+            gh release edit v4-media --notes "Latest automated build (${{ github.sha }}) - Updated $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           else
             gh release create v4-media STAR_HACKS_v4_MEDIA.ipa \
               --title "STAR HACKS v4 Media" \
-              --notes "Latest automated build (${{ github.sha }})"
+              --notes "Latest automated build (${{ github.sha }}) - Created $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           fi
