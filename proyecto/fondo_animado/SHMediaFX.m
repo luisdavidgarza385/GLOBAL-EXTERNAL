@@ -2206,23 +2206,405 @@ static void SHHookLicenseClasses(void) {
     }
 }
 
-static void SHEnsureGateVisibleIfNeeded(void) {
-    if (gSHGateDismissed || SHActiveLicenseKey().length > 0) return;
+static UIWindow *gSHEmergencyWin = nil;
+
+static void SHSyncSavedLicenseKey(NSString *rawKey) {
+    NSString *clean = [[(rawKey ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                       stringByReplacingOccurrencesOfString:@" " withString:@""];
+    clean = [[clean stringByReplacingOccurrencesOfString:@"\u00A0" withString:@""] uppercaseString];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (clean.length > 0) {
+        [ud setObject:clean forKey:@"SHR_LICENSE_KEY"];
+        [ud setObject:clean forKey:@"SHLic.license.key"];
+        [ud setObject:clean forKey:@"verdict.license.key"];
+    } else {
+        [ud removeObjectForKey:@"SHR_LICENSE_KEY"];
+        [ud removeObjectForKey:@"SHLic.license.key"];
+        [ud removeObjectForKey:@"verdict.license.key"];
+        [ud removeObjectForKey:kSHPanelKeyCacheKey];
+    }
+    [ud synchronize];
+}
+
+static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasing *outMsg) {
+    NSString * __autoreleasing panelMsg = nil;
+    BOOL found = NO;
+    NSNumber *pv = SHVerifyWithVercelPanel(key, &panelMsg, &found);
+    if (found && pv != nil) {
+        if (outMsg && panelMsg.length > 0) *outMsg = panelMsg;
+        return [pv boolValue];
+    }
+    Class ka = NSClassFromString(@"SHKeyAuth");
+    if (ka) {
+        SEL sel = NSSelectorFromString(@"validateKey:message:");
+        Method m = class_getClassMethod(ka, sel);
+        if (m) {
+            BOOL (*fn)(id, SEL, NSString *, NSString * __autoreleasing *) =
+                (BOOL (*)(id, SEL, NSString *, NSString * __autoreleasing *))method_getImplementation(m);
+            return fn((id)ka, sel, key, outMsg);
+        }
+    }
+    if (outMsg) *outMsg = @"Licencia no válida.";
+    return NO;
+}
+
+@interface SHEmergencyGateVC : UIViewController <UITextFieldDelegate>
+@property (nonatomic, strong) UITextField *field;
+@property (nonatomic, strong) UIButton *activateBtn;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@end
+
+@implementation SHEmergencyGateVC
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return UIStatusBarStyleLightContent;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.048 alpha:1.0];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKb)];
+    tap.cancelsTouchesInView = NO;
+    [self.view addGestureRecognizer:tap];
+
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.alwaysBounceVertical = YES;
+    scroll.showsVerticalScrollIndicator = NO;
+    scroll.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    ]];
+
+    UIStackView *stack = [UIStackView new];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 12.0;
+    [scroll addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:72],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-40],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:24],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-24],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48],
+    ]];
+
+    UIColor *accent = SHLiveAccentColor();
+
+    UIImageView *logoView = [UIImageView new];
+    logoView.translatesAutoresizingMaskIntoConstraints = NO;
+    logoView.contentMode = UIViewContentModeScaleAspectFill;
+    logoView.clipsToBounds = YES;
+    logoView.layer.cornerRadius = 18.0;
+    logoView.layer.borderWidth = 1.5;
+    logoView.layer.borderColor = [accent colorWithAlphaComponent:0.65].CGColor;
+    objc_setAssociatedObject(logoView, kSHLogoMarkKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIImage *logoImg = SHCustomLogoImage() ?: [UIImage imageNamed:@"StarHacksLogo"];
+    logoView.image = logoImg;
+    [NSLayoutConstraint activateConstraints:@[
+        [logoView.widthAnchor constraintEqualToConstant:88],
+        [logoView.heightAnchor constraintEqualToConstant:88],
+    ]];
+    [stack addArrangedSubview:logoView];
+
+    NSArray<NSString *> *lines = SHAppTitleLines(SHAppDisplayName());
+    NSString *l1 = lines.count > 0 ? lines[0] : @"STAR";
+    NSString *l2 = lines.count > 1 ? lines[1] : @"";
+
+    UILabel *t1 = [UILabel new];
+    t1.text = l1;
+    t1.font = [UIFont systemFontOfSize:32 weight:UIFontWeightHeavy];
+    t1.textColor = [UIColor whiteColor];
+    t1.textAlignment = NSTextAlignmentCenter;
+    [stack addArrangedSubview:t1];
+
+    if (l2.length > 0) {
+        UILabel *t2 = [UILabel new];
+        t2.text = l2;
+        t2.font = [UIFont systemFontOfSize:32 weight:UIFontWeightHeavy];
+        t2.textColor = accent;
+        t2.textAlignment = NSTextAlignmentCenter;
+        [stack addArrangedSubview:t2];
+    }
+
+    UILabel *sub = [UILabel new];
+    sub.text = @"L I C E N S E   K E Y   R E Q U I R E D";
+    sub.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    sub.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
+    sub.textAlignment = NSTextAlignmentCenter;
+    [stack addArrangedSubview:sub];
+
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.10 alpha:0.90];
+    card.layer.cornerRadius = 16.0;
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = [accent colorWithAlphaComponent:0.55].CGColor;
+    [stack addArrangedSubview:card];
+    [card.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
+
+    UIStackView *cs = [UIStackView new];
+    cs.translatesAutoresizingMaskIntoConstraints = NO;
+    cs.axis = UILayoutConstraintAxisVertical;
+    cs.spacing = 12.0;
+    [card addSubview:cs];
+    [NSLayoutConstraint activateConstraints:@[
+        [cs.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
+        [cs.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+        [cs.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [cs.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+    ]];
+
+    _field = [UITextField new];
+    _field.translatesAutoresizingMaskIntoConstraints = NO;
+    _field.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.14 alpha:0.95];
+    _field.layer.cornerRadius = 12.0;
+    _field.layer.borderWidth = 1.0;
+    _field.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.15].CGColor;
+    _field.textColor = [UIColor whiteColor];
+    _field.tintColor = accent;
+    _field.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    _field.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+    _field.autocorrectionType = UITextAutocorrectionTypeNo;
+    _field.spellCheckingType = UITextSpellCheckingTypeNo;
+    _field.returnKeyType = UIReturnKeyGo;
+    _field.delegate = self;
+    _field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"Introduce tu licencia"
+                                                                   attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:0.65 alpha:1.0]}];
+    _field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 48)];
+    _field.leftViewMode = UITextFieldViewModeAlways;
+    [_field.heightAnchor constraintEqualToConstant:48].active = YES;
+    [cs addArrangedSubview:_field];
+
+    _activateBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    _activateBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    _activateBtn.backgroundColor = accent;
+    _activateBtn.layer.cornerRadius = 12.0;
+    [_activateBtn setTitle:@"ACTIVAR" forState:UIControlStateNormal];
+    [_activateBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _activateBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightHeavy];
+    [_activateBtn.heightAnchor constraintEqualToConstant:48].active = YES;
+    [_activateBtn addTarget:self action:@selector(activateTapped) forControlEvents:UIControlEventTouchUpInside];
+    [cs addArrangedSubview:_activateBtn];
+
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.color = accent;
+    _spinner.hidesWhenStopped = YES;
+    [cs addArrangedSubview:_spinner];
+
+    _statusLabel = [UILabel new];
+    _statusLabel.text = @"";
+    _statusLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    _statusLabel.textColor = [UIColor whiteColor];
+    _statusLabel.textAlignment = NSTextAlignmentCenter;
+    _statusLabel.numberOfLines = 0;
+    [cs addArrangedSubview:_statusLabel];
+
+    NSString *ct = SHContactType();
+    if (![ct isEqualToString:@"none"]) {
+        UIStackView *row = [UIStackView new];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.distribution = UIStackViewDistributionFillEqually;
+        row.spacing = 8.0;
+        if ([ct isEqualToString:@"whatsapp"] || [ct isEqualToString:@"both"]) {
+            [row addArrangedSubview:SHMakePillButton(@"WhatsApp", [UIColor colorWithRed:0.20 green:0.86 blue:0.45 alpha:1.0], @selector(tapWhatsApp))];
+        }
+        if ([ct isEqualToString:@"discord"] || [ct isEqualToString:@"both"]) {
+            [row addArrangedSubview:SHMakePillButton(@"Discord", accent, @selector(tapDiscord))];
+        }
+        NSString *devTitle = SHDeveloperDisplayName();
+        if (devTitle.length > 0) {
+            UIButton *db = SHMakePillButton(devTitle, [UIColor colorWithWhite:0.90 alpha:1.0], @selector(tapDiscord));
+            [row addArrangedSubview:db];
+        }
+        [stack addArrangedSubview:row];
+        [row.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
+    }
+
+    UILabel *foot = [UILabel new];
+    NSString *devN = SHDeveloperDisplayName();
+    NSString *cleanDev = [devN.lowercaseString hasPrefix:@"dev "] ? devN : [NSString stringWithFormat:@"dev %@", devN];
+    foot.text = [NSString stringWithFormat:@"v1.0 · %@", cleanDev];
+    foot.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    foot.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    foot.textAlignment = NSTextAlignmentCenter;
+    [stack addArrangedSubview:foot];
+
+    SHInstallBgGifInView(self.view, YES);
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    SHInstallBgGifInView(self.view, YES);
+}
+
+- (void)dismissKb {
+    [self.view endEditing:YES];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [self activateTapped];
+    return YES;
+}
+
+- (void)activateTapped {
+    [self dismissKb];
+    NSString *key = self.field.text ?: @"";
+    if ([key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length == 0) {
+        self.statusLabel.textColor = [UIColor systemOrangeColor];
+        self.statusLabel.text = @"Escribe tu licencia.";
+        return;
+    }
+    self.activateBtn.enabled = NO;
+    self.activateBtn.alpha = 0.6;
+    [self.spinner startAnimating];
+    self.statusLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    self.statusLabel.text = @"Verificando licencia...";
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString * __autoreleasing msg = nil;
+        BOOL ok = SHValidateLicenseKeyCombined(key, &msg);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.spinner stopAnimating];
+            self.activateBtn.enabled = YES;
+            self.activateBtn.alpha = 1.0;
+            if (ok) {
+                SHSyncSavedLicenseKey(key);
+                [[SHAudioFX shared] playValid];
+                SHRecordAuthEvent(@"OK", key);
+                self.statusLabel.textColor = [UIColor systemGreenColor];
+                self.statusLabel.text = msg.length ? msg : @"Licencia activada.";
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    gSHEmergencyWin.hidden = YES;
+                    gSHEmergencyWin = nil;
+                    SHRevealMainApp();
+                    UIViewController *host = gSHLealHost;
+                    if (host && [host respondsToSelector:NSSelectorFromString(@"showAim")]) {
+                        SEL s = NSSelectorFromString(@"showAim");
+                        Method m = class_getInstanceMethod([host class], s);
+                        if (m) {
+                            void (*fn)(id, SEL) = (void (*)(id, SEL))method_getImplementation(m);
+                            fn(host, s);
+                        }
+                    }
+                });
+            } else {
+                [[SHAudioFX shared] playInvalid];
+                SHRecordAuthEvent(@"FAIL", key);
+                self.statusLabel.textColor = [UIColor systemRedColor];
+                self.statusLabel.text = msg.length ? msg : @"Licencia no válida.";
+            }
+        });
+    });
+}
+
+@end
+
+static void SHPresentEmergencyGate(void) {
+    if (gSHGateDismissed) return;
+    UIWindowScene *ws = SHFallbackWindowScene();
+    if (!gSHEmergencyWin) {
+        UIWindow *w = nil;
+        if (@available(iOS 13.0, *)) {
+            if (ws) {
+                w = [[UIWindow alloc] initWithWindowScene:ws];
+                w.frame = ws.coordinateSpace.bounds;
+            }
+        }
+        if (!w) {
+            w = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+        }
+        w.windowLevel = UIWindowLevelAlert + 50.0;
+        w.rootViewController = [SHEmergencyGateVC new];
+        gSHEmergencyWin = w;
+    } else if (@available(iOS 13.0, *)) {
+        if (!gSHEmergencyWin.windowScene && ws) {
+            gSHEmergencyWin.windowScene = ws;
+        }
+    }
+    gSHGateShowing = YES;
+    SHApplyMainHiddenState(gSHLealHost);
+    SHApplyMainHiddenState(gSHLealVC);
+    gSHEmergencyWin.hidden = NO;
+    gSHEmergencyWin.alpha = 1.0f;
+    [gSHEmergencyWin makeKeyAndVisible];
+}
+
+static void SHEnsureGateVisibleIfNeeded(BOOL allowEmergency) {
+    if (gSHGateDismissed) return;
+    if (gSHEmergencyWin && !gSHEmergencyWin.hidden && gSHEmergencyWin.alpha > 0.05f) {
+        [gSHEmergencyWin makeKeyAndVisible];
+        return;
+    }
     UIViewController *lic = gSHLicVC;
     if (lic && lic.isViewLoaded && lic.view.window && !lic.view.window.hidden && lic.view.window.alpha > 0.05f) {
         return;
     }
+
+    NSString *saved = SHActiveLicenseKey();
+    if (saved.length > 0) {
+        static BOOL sCheckedSaved = NO;
+        if (!sCheckedSaved) {
+            sCheckedSaved = YES;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSString * __autoreleasing msg = nil;
+                BOOL ok = SHValidateLicenseKeyCombined(saved, &msg);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (ok) {
+                        SHSyncSavedLicenseKey(saved);
+                        SHRevealMainApp();
+                        UIViewController *host = gSHLealHost;
+                        if (host && [host respondsToSelector:NSSelectorFromString(@"showAim")]) {
+                            SEL s = NSSelectorFromString(@"showAim");
+                            Method m = class_getInstanceMethod([host class], s);
+                            if (m) {
+                                void (*fn)(id, SEL) = (void (*)(id, SEL))method_getImplementation(m);
+                                fn(host, s);
+                            }
+                        }
+                    } else {
+                        SHSyncSavedLicenseKey(@"");
+                        SHEnsureGateVisibleIfNeeded(YES);
+                    }
+                });
+            });
+        }
+        return;
+    }
+
     Class gCls = NSClassFromString(@"SHGate");
-    if (!gCls) return;
-    Method sm = class_getClassMethod(gCls, NSSelectorFromString(@"shared"));
-    if (!sm) return;
-    id (*fnShared)(id, SEL) = (id (*)(id, SEL))method_getImplementation(sm);
-    id gate = fnShared((id)gCls, NSSelectorFromString(@"shared"));
-    if (!gate) return;
-    Method tm = class_getInstanceMethod(gCls, NSSelectorFromString(@"start"));
-    if (tm) {
-        void (*fnStart)(id, SEL) = (void (*)(id, SEL))method_getImplementation(tm);
-        fnStart(gate, NSSelectorFromString(@"start"));
+    if (gCls) {
+        Method sm = class_getClassMethod(gCls, NSSelectorFromString(@"shared"));
+        if (sm) {
+            id (*fnShared)(id, SEL) = (id (*)(id, SEL))method_getImplementation(sm);
+            id gate = fnShared((id)gCls, NSSelectorFromString(@"shared"));
+            if (gate) {
+                Method pm = class_getInstanceMethod(gCls, NSSelectorFromString(@"presentGateWithScene:"));
+                if (pm && (!gSHLicVC || !gSHLicVC.view.window)) {
+                    void (*fnPresent)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(pm);
+                    fnPresent(gate, NSSelectorFromString(@"presentGateWithScene:"), SHFallbackWindowScene());
+                } else {
+                    Method tm = class_getInstanceMethod(gCls, NSSelectorFromString(@"start"));
+                    if (tm) {
+                        void (*fnStart)(id, SEL) = (void (*)(id, SEL))method_getImplementation(tm);
+                        fnStart(gate, NSSelectorFromString(@"start"));
+                    }
+                }
+            }
+        }
+    }
+
+    UIViewController *afterLic = gSHLicVC;
+    if (allowEmergency && (!afterLic || !afterLic.isViewLoaded || !afterLic.view.window || afterLic.view.window.hidden)) {
+        SHPresentEmergencyGate();
     }
 }
 
@@ -2263,11 +2645,11 @@ static void SHEnsureGateVisibleIfNeeded(void) {
             [[SHAudioFX shared] startBGM];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                SHEnsureGateVisibleIfNeeded();
+                SHEnsureGateVisibleIfNeeded(NO);
             });
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                SHEnsureGateVisibleIfNeeded();
+                SHEnsureGateVisibleIfNeeded(YES);
             });
         }];
 
@@ -2275,9 +2657,9 @@ static void SHEnsureGateVisibleIfNeeded(void) {
                                                           object:nil
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(__unused NSNotification *note) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                SHEnsureGateVisibleIfNeeded();
+                SHEnsureGateVisibleIfNeeded(NO);
             });
         }];
 
