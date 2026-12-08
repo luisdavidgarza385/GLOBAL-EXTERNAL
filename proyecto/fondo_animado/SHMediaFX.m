@@ -1,3 +1,4 @@
+// STAR HACKS SHMediaFX runtime theme, background GIF, and login gate hook
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
