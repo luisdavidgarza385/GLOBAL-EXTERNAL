@@ -1,4 +1,4 @@
-﻿// Tweak.x — Global External: gate de licencias por hook (no por parche de bytes)
+// Tweak.x — Global External: gate de licencias por hook (no por parche de bytes)
 //
 // Compilar con Theos:  make package
 // Resultado: .deb / .dylib que se inyecta en el proceso de la app.
