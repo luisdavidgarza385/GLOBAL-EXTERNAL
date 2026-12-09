@@ -1,4 +1,4 @@
-import sys
+﻿import sys
 import os
 import struct
 import hashlib
@@ -37,16 +37,16 @@ def main():
     app_dir = sys.argv[1]
     out_header = sys.argv[2]
 
-    with open(os.path.join(app_dir, "SHLic.dylib"), "rb") as f:
-        shlic_sha = extract_text_sha256(f.read())
+    with open(os.path.join(app_dir, "GELic.dylib"), "rb") as f:
+        GELic_sha = extract_text_sha256(f.read())
     with open(os.path.join(app_dir, "LealAIM.dylib"), "rb") as f:
         leal_sha = extract_text_sha256(f.read())
 
     with open(os.path.join(app_dir, "Info.plist"), "rb") as f:
         plist = plistlib.load(f)
 
-    owner = str(plist.get("SHKeyAuthOwnerID", ""))
-    url = str(plist.get("SHKeyAuthURL", "")).lower()
+    owner = str(plist.get("GEKeyAuthOwnerID", ""))
+    url = str(plist.get("GEKeyAuthURL", "")).lower()
     name = str(plist.get("CFBundleDisplayName", ""))
     wa = str(plist.get("SHWhatsApp", ""))
     dc = str(plist.get("SHDiscord", ""))
@@ -56,11 +56,11 @@ def main():
     mask = secrets.randbelow(200) + 29
     lines = [
         "#pragma once",
-        "#define SH_HAVE_GEN_HASHES 1",
-        f"#define SH_XOR_MASK 0x{mask:02x}",
-        fmt_c_array("SH_SHLIC_SHA_XOR", shlic_sha, mask),
-        fmt_c_array("SH_LEAL_SHA_XOR", leal_sha, mask),
-        fmt_c_array("SH_PLIST_SHA_XOR", plist_sha, mask),
+        "#define GE_HAVE_GEN_HASHES 1",
+        f"#define GE_XOR_MASK 0x{mask:02x}",
+        fmt_c_array("GE_GELic_SHA_XOR", GELic_sha, mask),
+        fmt_c_array("GE_LEAL_SHA_XOR", leal_sha, mask),
+        fmt_c_array("GE_PLIST_SHA_XOR", plist_sha, mask),
         "",
     ]
     with open(out_header, "w", encoding="utf-8") as f:

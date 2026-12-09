@@ -1,4 +1,4 @@
-// STAR HACKS SHMediaFX runtime theme, background GIF, and login gate hook
+﻿// Global External GEMediaFX runtime theme, background GIF, and login gate hook
 // Build timestamp: 2024-12-08 23:00 - Emergency Gate + License Sync + Force Rebuild
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -21,26 +21,26 @@ static const void *kSHLogoMarkKey   = &kSHLogoMarkKey;
 static const void *kSHTitleSlotKey  = &kSHTitleSlotKey;
 static const void *kSHDevBtnKey     = &kSHDevBtnKey;
 static const void *kSHBgSigKey      = &kSHBgSigKey;
-static const NSInteger kSHLicGifTag      = 3106901;
+static const NSInteger kGELicGifTag      = 3106901;
 static const NSInteger kSHAjustesCardTag = 3106902;
 
 static NSString *const kSHAuthLogDefaultsKey     = @"SHFX_AUTH_LOG";
-static NSString *const kSHKeyExpiryDefaultsKey   = @"SHFX_KEY_EXPIRY";
-static NSString *const kSHKeySubDefaultsKey      = @"SHFX_KEY_SUB";
-static NSString *const kSHKeyActAtDefaultsKey    = @"SHFX_KEY_ACT_AT";
+static NSString *const kGEKeyExpiryDefaultsKey   = @"SHFX_KEY_EXPIRY";
+static NSString *const kGEKeySubDefaultsKey      = @"SHFX_KEY_SUB";
+static NSString *const kGEKeyActAtDefaultsKey    = @"SHFX_KEY_ACT_AT";
 static NSString *const kSHRemoteCfgDefaultsKey   = @"SHFX_REMOTE_CFG_CACHE";
-static NSString *const kSHKeyMaxDevDefaultsKey   = @"SHFX_KEY_MAXDEV_COUNT";
-static NSString *const kSHKeyUsedDevDefaultsKey  = @"SHFX_KEY_USEDDEV_COUNT";
-static NSString *const kSHKeySourceDefaultsKey   = @"SHFX_KEY_SOURCE";
+static NSString *const kGEKeyMaxDevDefaultsKey   = @"SHFX_KEY_MAXDEV_COUNT";
+static NSString *const kGEKeyUsedDevDefaultsKey  = @"SHFX_KEY_USEDDEV_COUNT";
+static NSString *const kGEKeySourceDefaultsKey   = @"SHFX_KEY_SOURCE";
 static NSString *const kSHPanelKeyCacheKey       = @"SHFX_PANEL_KEY_CACHE";
-static NSString *const kSHDefaultPanelURL        = @"https://star-hacks-panel.vercel.app";
+static NSString *const kSHDefaultPanelURL        = @"https://GLOBAL-EXTERNAL-panel.vercel.app";
 
 static BOOL gSHGateDismissed = NO;
 static BOOL gSHGateShowing   = NO;
 static BOOL gSHBootReady     = NO;
 static __weak UIViewController *gSHLealHost = nil;
 static __weak UIViewController *gSHLealVC   = nil;
-static __weak UIViewController *gSHLicVC    = nil;
+static __weak UIViewController *gGELicVC    = nil;
 static __weak UIViewController *gSHLealSet  = nil;
 
 static NSString *SHPanelBaseURL(void);
@@ -106,7 +106,7 @@ static BOOL SHHasForbiddenInjectionOrTamper(void) {
     // Verify required assets exist inside the signed bundle (ESign-safe: allows display name edits)
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *resBase = [[NSBundle mainBundle] bundlePath];
-    NSArray<NSString *> *required = @[@"SHLic.dylib", @"LealAIM.dylib", @"SHMediaFX.dylib", @"sh_bg.gif"];
+    NSArray<NSString *> *required = @[@"GELic.dylib", @"LealAIM.dylib", @"GEMediaFX.dylib", @"GE_bg.gif"];
     for (NSString *item in required) {
         if (![fm fileExistsAtPath:[resBase stringByAppendingPathComponent:item]]) {
             return YES;
@@ -201,21 +201,21 @@ static NSString *SHResolveMediaURLString(NSString *raw) {
     return @"";
 }
 
-static NSString *SHMediaCacheFilePathForURL(NSString *urlStr) {
+static NSString *GEMediaCacheFilePathForURL(NSString *urlStr) {
     NSUInteger h1 = [urlStr hash];
     NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject ?: NSTemporaryDirectory();
     return [caches stringByAppendingPathComponent:[NSString stringWithFormat:@"shfx_media_%lu_%lu.bin",
                                                    (unsigned long)h1, (unsigned long)urlStr.length]];
 }
 
-static NSMutableDictionary<NSString *, NSData *> *SHMediaMemoryCache(void) {
+static NSMutableDictionary<NSString *, NSData *> *GEMediaMemoryCache(void) {
     static NSMutableDictionary<NSString *, NSData *> *mem = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ mem = [NSMutableDictionary dictionary]; });
     return mem;
 }
 
-static NSMutableSet<NSString *> *SHMediaInFlightURLs(void) {
+static NSMutableSet<NSString *> *GEMediaInFlightURLs(void) {
     static NSMutableSet<NSString *> *set = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ set = [NSMutableSet set]; });
@@ -225,25 +225,25 @@ static NSMutableSet<NSString *> *SHMediaInFlightURLs(void) {
 static NSData *SHGetCachedOrFetchMediaData(NSString *rawUrl) {
     NSString *full = SHResolveMediaURLString(rawUrl);
     if (full.length == 0) return nil;
-    if ([full hasSuffix:@"/sh_bg.gif"]) return nil;
+    if ([full hasSuffix:@"/GE_bg.gif"]) return nil;
 
-    @synchronized(SHMediaMemoryCache()) {
-        NSData *cached = SHMediaMemoryCache()[full];
+    @synchronized(GEMediaMemoryCache()) {
+        NSData *cached = GEMediaMemoryCache()[full];
         if (cached.length > 0) return cached;
     }
 
-    NSString *diskPath = SHMediaCacheFilePathForURL(full);
+    NSString *diskPath = GEMediaCacheFilePathForURL(full);
     NSData *diskData = [NSData dataWithContentsOfFile:diskPath];
     if (diskData.length > 0) {
-        @synchronized(SHMediaMemoryCache()) {
-            SHMediaMemoryCache()[full] = diskData;
+        @synchronized(GEMediaMemoryCache()) {
+            GEMediaMemoryCache()[full] = diskData;
         }
         return diskData;
     }
 
-    @synchronized(SHMediaInFlightURLs()) {
-        if ([SHMediaInFlightURLs() containsObject:full]) return nil;
-        [SHMediaInFlightURLs() addObject:full];
+    @synchronized(GEMediaInFlightURLs()) {
+        if ([GEMediaInFlightURLs() containsObject:full]) return nil;
+        [GEMediaInFlightURLs() addObject:full];
     }
 
     NSURL *url = [NSURL URLWithString:full];
@@ -253,15 +253,15 @@ static NSData *SHGetCachedOrFetchMediaData(NSString *rawUrl) {
                                                    timeoutInterval:10.0];
     [[[NSURLSession sharedSession] dataTaskWithRequest:req
                                      completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-        @synchronized(SHMediaInFlightURLs()) {
-            [SHMediaInFlightURLs() removeObject:full];
+        @synchronized(GEMediaInFlightURLs()) {
+            [GEMediaInFlightURLs() removeObject:full];
         }
         NSHTTPURLResponse *http = [resp isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)resp : nil;
         if (err || !data || data.length < 32 || (http && http.statusCode != 200)) return;
 
         [data writeToFile:diskPath atomically:YES];
-        @synchronized(SHMediaMemoryCache()) {
-            SHMediaMemoryCache()[full] = data;
+        @synchronized(GEMediaMemoryCache()) {
+            GEMediaMemoryCache()[full] = data;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             SHRefreshAllActiveUI();
@@ -292,7 +292,7 @@ static UIImage *SHCustomLogoImage(void) {
 
     if (!sCheckedBundled) {
         sCheckedBundled = YES;
-        NSURL *bundled = [[NSBundle mainBundle] URLForResource:@"sh_custom_logo" withExtension:@"png"];
+        NSURL *bundled = [[NSBundle mainBundle] URLForResource:@"GE_custom_logo" withExtension:@"png"];
         if (bundled) {
             NSData *d = [NSData dataWithContentsOfURL:bundled];
             if (d.length > 0) {
@@ -308,7 +308,7 @@ static NSArray<UIImage *> *SHGetGifFramesAndDuration(double *outDuration) {
     static double sDuration = 0.88;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSURL *url = [[NSBundle mainBundle] URLForResource:@"sh_bg" withExtension:@"gif"];
+        NSURL *url = [[NSBundle mainBundle] URLForResource:@"GE_bg" withExtension:@"gif"];
         if (!url) return;
         NSData *d = [NSData dataWithContentsOfURL:url];
         if (d.length > 0) {
@@ -395,7 +395,7 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
                     l.opacity = 0.10f;
                 }
             }
-        } else if (sub.tag != kSHLicGifTag) {
+        } else if (sub.tag != kGELicGifTag) {
             for (CALayer *l in sub.layer.sublayers) {
                 if ([l isKindOfClass:[CAGradientLayer class]]) {
                     l.opacity = 0.14f;
@@ -422,7 +422,7 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
         SHRemoveCyberLayer(rootView);
     }
 
-    UIImageView *existing = (UIImageView *)[rootView viewWithTag:kSHLicGifTag];
+    UIImageView *existing = (UIImageView *)[rootView viewWithTag:kGELicGifTag];
     if (!gifAllowed) {
         if (existing) {
             [existing stopAnimating];
@@ -442,7 +442,7 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
         } else {
             existing = SHCreateGifView(rootView.bounds);
         }
-        existing.tag = kSHLicGifTag;
+        existing.tag = kGELicGifTag;
         existing.alpha = isLoginScreen ? 0.90f : 0.85f;
         existing.layer.zPosition = -5.0f;
 
@@ -462,10 +462,10 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
     if (isCustom) {
         NSString *bgUrl = SHCfgString(@"backgroundUrl", @"SHBgURL", @"");
         NSData *customData = nil;
-        NSURL *uGif = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"gif"];
+        NSURL *uGif = [[NSBundle mainBundle] URLForResource:@"GE_custom_bg" withExtension:@"gif"];
         if (uGif) customData = [NSData dataWithContentsOfURL:uGif];
         if (!customData) {
-            NSURL *uPng = [[NSBundle mainBundle] URLForResource:@"sh_custom_bg" withExtension:@"png"];
+            NSURL *uPng = [[NSBundle mainBundle] URLForResource:@"GE_custom_bg" withExtension:@"png"];
             if (uPng) customData = [NSData dataWithContentsOfURL:uPng];
         }
         NSData *remoteData = SHGetCachedOrFetchMediaData(bgUrl);
@@ -544,7 +544,7 @@ static void SHInstallBgGifInView(UIView *rootView, BOOL isLoginScreen) {
 static NSString *SHActiveLicenseKey(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *k = [ud stringForKey:@"SHR_LICENSE_KEY"];
-    if (k.length == 0) k = [ud stringForKey:@"SHLic.license.key"];
+    if (k.length == 0) k = [ud stringForKey:@"GELic.license.key"];
     if (k.length == 0) k = [ud stringForKey:@"verdict.license.key"];
     return k ?: @"";
 }
@@ -589,8 +589,8 @@ static void SHRecordAuthEvent(NSString *status, NSString *keyUsed) {
             [list removeObjectsInRange:NSMakeRange(6, list.count - 6)];
         }
         [ud setObject:list forKey:kSHAuthLogDefaultsKey];
-        if ([status isEqualToString:@"OK"] && ![ud objectForKey:kSHKeyActAtDefaultsKey]) {
-            [ud setDouble:[[NSDate date] timeIntervalSince1970] forKey:kSHKeyActAtDefaultsKey];
+        if ([status isEqualToString:@"OK"] && ![ud objectForKey:kGEKeyActAtDefaultsKey]) {
+            [ud setDouble:[[NSDate date] timeIntervalSince1970] forKey:kGEKeyActAtDefaultsKey];
         }
         [ud synchronize];
     }
@@ -672,11 +672,11 @@ static NSString *SHCfgString(NSString *cfgKey, NSString *plistKey, NSString *fal
 }
 
 static NSString *SHAppDisplayName(void) {
-    return SHCfgString(@"appName", @"CFBundleDisplayName", @"STAR HACKS");
+    return SHCfgString(@"appName", @"CFBundleDisplayName", @"Global External");
 }
 
 static NSString *SHDeveloperDisplayName(void) {
-    return SHCfgString(@"developerName", @"SHDeveloper", @"STAR HACKS DEV");
+    return SHCfgString(@"developerName", @"SHDeveloper", @"Global External DEV");
 }
 
 static UIColor *SHColorFromHexString(NSString *hex, UIColor *fallback) {
@@ -750,7 +750,7 @@ static NSString *SHRemainingDaysText(void) {
         return @"Permanente (Master)";
     }
 
-    double expiryEpoch = [ud doubleForKey:kSHKeyExpiryDefaultsKey];
+    double expiryEpoch = [ud doubleForKey:kGEKeyExpiryDefaultsKey];
     if (expiryEpoch > 1000000000.0) {
         NSTimeInterval left = expiryEpoch - [[NSDate date] timeIntervalSince1970];
         if (left <= 0) return @"Expirada";
@@ -760,7 +760,7 @@ static NSString *SHRemainingDaysText(void) {
         return [NSString stringWithFormat:@"%d días, %dh", days, hrs];
     }
 
-    NSString *src = [ud stringForKey:kSHKeySourceDefaultsKey];
+    NSString *src = [ud stringForKey:kGEKeySourceDefaultsKey];
     if (key.length > 0) {
         return [src isEqualToString:@"Panel"] ? @"Activa (Panel)" : @"Activa (KeyAuth)";
     }
@@ -775,8 +775,8 @@ static NSString *SHDevicesAllowanceText(void) {
         return @"1 conectado · Multi-dispositivo";
     }
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSInteger maxDev = [ud integerForKey:kSHKeyMaxDevDefaultsKey];
-    NSInteger usedDev = [ud integerForKey:kSHKeyUsedDevDefaultsKey];
+    NSInteger maxDev = [ud integerForKey:kGEKeyMaxDevDefaultsKey];
+    NSInteger usedDev = [ud integerForKey:kGEKeyUsedDevDefaultsKey];
     if (maxDev > 0) {
         return [NSString stringWithFormat:@"%ld / %ld conectado (Panel HWID)",
                 (long)MAX(usedDev, 1), (long)maxDev];
@@ -827,7 +827,7 @@ static NSString *SHDevicesAllowanceText(void) {
         if (!self.bgmPlayer.isPlaying) [self.bgmPlayer play];
         return;
     }
-    NSURL *url = [[NSBundle mainBundle] URLForResource:@"sh_bgm" withExtension:@"mp3"];
+    NSURL *url = [[NSBundle mainBundle] URLForResource:@"GE_bgm" withExtension:@"mp3"];
     if (!url) return;
     [self configureSession];
     AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:nil];
@@ -856,14 +856,14 @@ static NSString *SHDevicesAllowanceText(void) {
     CFTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (now - self.lastValidAt < 1.2) return;
     self.lastValidAt = now;
-    [self playSoundNamed:@"sh_valid"];
+    [self playSoundNamed:@"GE_valid"];
 }
 
 - (void)playInvalid {
     CFTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (now - self.lastInvalidAt < 0.6) return;
     self.lastInvalidAt = now;
-    [self playSoundNamed:@"sh_invalid"];
+    [self playSoundNamed:@"GE_invalid"];
 }
 
 @end
@@ -920,13 +920,13 @@ static NSString *SHDevicesAllowanceText(void) {
 - (void)tapResetLicense {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud removeObjectForKey:@"SHR_LICENSE_KEY"];
-    [ud removeObjectForKey:@"SHLic.license.key"];
+    [ud removeObjectForKey:@"GELic.license.key"];
     [ud removeObjectForKey:@"verdict.license.key"];
-    [ud removeObjectForKey:kSHKeyExpiryDefaultsKey];
-    [ud removeObjectForKey:kSHKeySubDefaultsKey];
-    [ud removeObjectForKey:kSHKeyMaxDevDefaultsKey];
-    [ud removeObjectForKey:kSHKeyUsedDevDefaultsKey];
-    [ud removeObjectForKey:kSHKeySourceDefaultsKey];
+    [ud removeObjectForKey:kGEKeyExpiryDefaultsKey];
+    [ud removeObjectForKey:kGEKeySubDefaultsKey];
+    [ud removeObjectForKey:kGEKeyMaxDevDefaultsKey];
+    [ud removeObjectForKey:kGEKeyUsedDevDefaultsKey];
+    [ud removeObjectForKey:kGEKeySourceDefaultsKey];
     [ud removeObjectForKey:kSHPanelKeyCacheKey];
     [ud synchronize];
     SHRecordAuthEvent(@"LOGOUT", SHActiveLicenseKey());
@@ -934,7 +934,7 @@ static NSString *SHDevicesAllowanceText(void) {
     UIViewController *vc = self.hostVC;
     if (vc) {
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Licencia cerrada"
-                                                                    message:@"Se limpió la licencia guardada. Cierra y vuelve a abrir STAR HACKS para ingresar una nueva key."
+                                                                    message:@"Se limpió la licencia guardada. Cierra y vuelve a abrir Global External para ingresar una nueva key."
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"Cerrar App" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a) {
             _exit(0);
@@ -1207,7 +1207,7 @@ static NSString *SHDirectTextSignature(UIView *v, NSInteger depth) {
 }
 
 static void SHFilterFeaturesInView(UIView *v) {
-    if (!v || v.tag == kSHLicGifTag || v.tag == kSHAjustesCardTag) return;
+    if (!v || v.tag == kGELicGifTag || v.tag == kSHAjustesCardTag) return;
 
     NSString *taggedFeat = objc_getAssociatedObject(v, kSHFeatureTagKey);
     if (taggedFeat) {
@@ -1375,13 +1375,13 @@ static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *d
     NSString *clean = [[raw stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
     NSString *lowerRaw = [raw lowercaseString];
 
-    if (upperApp.length > 0 && ([clean isEqualToString:@"STARHACKS"] || [clean isEqualToString:@"VERDICT"])) {
+    if (upperApp.length > 0 && ([clean isEqualToString:@"GlobalExternal"] || [clean isEqualToString:@"VERDICT"])) {
         objc_setAssociatedObject(lbl, kSHTitleSlotKey, @3, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SHSetLabelTextPreservingStyle(lbl, upperApp);
-    } else if ([clean isEqualToString:@"STAR"] && ![upperApp isEqualToString:@"STAR-HACKS"] && ![upperApp isEqualToString:@"STAR HACKS"]) {
+    } else if ([clean isEqualToString:@"STAR"] && ![upperApp isEqualToString:@"GLOBAL-EXTERNAL"] && ![upperApp isEqualToString:@"Global External"]) {
         objc_setAssociatedObject(lbl, kSHTitleSlotKey, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SHSetLabelTextPreservingStyle(lbl, line1);
-    } else if ([clean isEqualToString:@"HACKS"] && ![upperApp isEqualToString:@"STAR-HACKS"] && ![upperApp isEqualToString:@"STAR HACKS"]) {
+    } else if ([clean isEqualToString:@"HACKS"] && ![upperApp isEqualToString:@"GLOBAL-EXTERNAL"] && ![upperApp isEqualToString:@"Global External"]) {
         objc_setAssociatedObject(lbl, kSHTitleSlotKey, @2, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (line2.length > 0) {
             lbl.hidden = NO;
@@ -1389,7 +1389,7 @@ static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *d
         } else {
             lbl.hidden = YES;
         }
-    } else if (devName.length > 0 && ([lowerRaw containsString:@"xdavid"] || [clean containsString:@"STARHACKSDEV"] || [clean isEqualToString:@"SICKSRWDS"])) {
+    } else if (devName.length > 0 && ([lowerRaw containsString:@"xdavid"] || [clean containsString:@"GlobalExternalDEV"] || [clean isEqualToString:@"SICKSRWDS"])) {
         objc_setAssociatedObject(lbl, kSHTitleSlotKey, @4, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if ([lowerRaw containsString:@"v1.0"]) {
             NSString *cleanDev = [devName.lowercaseString hasPrefix:@"dev "] ? devName : [NSString stringWithFormat:@"dev %@", devName];
@@ -1401,7 +1401,7 @@ static void SHReplaceLabelBrandText(UILabel *lbl, NSString *appName, NSString *d
 }
 
 static void SHApplyLiveThemeToView(UIView *v, BOOL isLoginScreen) {
-    if (!v || v.tag == kSHLicGifTag || v.tag == kSHAjustesCardTag) return;
+    if (!v || v.tag == kGELicGifTag || v.tag == kSHAjustesCardTag) return;
     static BOOL sApplyingTheme = NO;
     BOOL isRootCall = NO;
     if (!sApplyingTheme) {
@@ -1529,7 +1529,7 @@ static void SHRefreshAllActiveUI(void) {
     }
     [[SHAudioFX shared] startBGM];
 
-    UIViewController *licVC = gSHLicVC;
+    UIViewController *licVC = gGELicVC;
     if (licVC && licVC.isViewLoaded) {
         SHInstallBgGifInView(licVC.view, YES);
         SHApplyLiveThemeToView(licVC.view, YES);
@@ -1578,7 +1578,7 @@ static void SHFetchRemoteConfigAsync(void) {
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:7.0];
-    [req setValue:@"STAR-HACKS-iOS/4.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"GLOBAL-EXTERNAL-iOS/4.0" forHTTPHeaderField:@"User-Agent"];
 
     [[[NSURLSession sharedSession] dataTaskWithRequest:req
                                      completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
@@ -1608,7 +1608,7 @@ static void SHFetchRemoteConfigAsync(void) {
 }
 
 // ---------------------------------------------------------------------------
-// Swizzles & Launch Sequencing (SHLicenseVC FIRST -> LealHost/LealVC AFTER)
+// Swizzles & Launch Sequencing (GELicenseVC FIRST -> LealHost/LealVC AFTER)
 // ---------------------------------------------------------------------------
 
 static BOOL SHIsTargetBgName(NSString *s) {
@@ -1668,7 +1668,7 @@ static void SHRevealMainApp(void) {
     }
 }
 
-@implementation NSJSONSerialization (SHMediaFX)
+@implementation NSJSONSerialization (GEMediaFX)
 
 + (id)shfx_JSONObjectWithData:(NSData *)data options:(NSJSONReadingOptions)opt error:(NSError **)error {
     id obj = [self shfx_JSONObjectWithData:data options:opt error:error];
@@ -1687,11 +1687,11 @@ static void SHRevealMainApp(void) {
                         if (left > 0) expEpoch = [[NSDate date] timeIntervalSince1970] + left;
                     }
                     if (expEpoch > 1000000000.0) {
-                        [ud setDouble:expEpoch forKey:kSHKeyExpiryDefaultsKey];
+                        [ud setDouble:expEpoch forKey:kGEKeyExpiryDefaultsKey];
                     }
                     id subName = firstSub[@"subscription"];
                     if ([subName isKindOfClass:[NSString class]]) {
-                        [ud setObject:subName forKey:kSHKeySubDefaultsKey];
+                        [ud setObject:subName forKey:kGEKeySubDefaultsKey];
                     }
                     [ud synchronize];
                 }
@@ -1705,11 +1705,11 @@ static void SHRevealMainApp(void) {
 
 static BOOL SHIsTargetLogoName(NSString *s) {
     if (![s isKindOfClass:[NSString class]]) return NO;
-    return ([s rangeOfString:@"StarHacksLogo" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+    return ([s rangeOfString:@"GlobalExternalLogo" options:NSCaseInsensitiveSearch].location != NSNotFound ||
             [s rangeOfString:@"VerdictLogo" options:NSCaseInsensitiveSearch].location != NSNotFound);
 }
 
-@implementation UIImage (SHMediaFX)
+@implementation UIImage (GEMediaFX)
 
 + (UIImage *)shfx_imageNamed:(NSString *)name {
     if (SHIsTargetLogoName(name)) {
@@ -1749,7 +1749,7 @@ static BOOL SHIsTargetLogoName(NSString *s) {
 
 @end
 
-@implementation UIImageView (SHMediaFX)
+@implementation UIImageView (GEMediaFX)
 
 - (void)shfx_setImage:(UIImage *)image {
     [self shfx_setImage:image];
@@ -1779,13 +1779,13 @@ static BOOL SHIsTargetLogoName(NSString *s) {
 
 @end
 
-@implementation UIViewController (SHMediaFX)
+@implementation UIViewController (GEMediaFX)
 
 - (void)shfx_viewDidLoad {
     [self shfx_viewDidLoad];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
-        gSHLicVC = self;
+    if ([clsName isEqualToString:@"GELicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
+        gGELicVC = self;
         gSHGateShowing = YES;
         SHApplyMainHiddenState(gSHLealHost);
         SHApplyMainHiddenState(gSHLealVC);
@@ -1797,7 +1797,7 @@ static BOOL SHIsTargetLogoName(NSString *s) {
         SHApplyLiveThemeToView(self.view, NO);
     } else if ([clsName isEqualToString:@"LealVC"]) {
         gSHLealVC = self;
-        if (![self.view viewWithTag:kSHLicGifTag] && !SHViewTreeHasGifOverlay(self.view)) {
+        if (![self.view viewWithTag:kGELicGifTag] && !SHViewTreeHasGifOverlay(self.view)) {
             SHInstallBgGifInView(self.view, NO);
         }
         SHApplyMainHiddenState(self);
@@ -1821,7 +1821,7 @@ static BOOL SHIsTargetLogoName(NSString *s) {
 - (void)shfx_viewWillAppear:(BOOL)animated {
     [self shfx_viewWillAppear:animated];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
+    if ([clsName isEqualToString:@"GELicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
         gSHGateShowing = YES;
         SHApplyMainHiddenState(gSHLealHost);
         SHApplyMainHiddenState(gSHLealVC);
@@ -1842,7 +1842,7 @@ static BOOL SHIsTargetLogoName(NSString *s) {
 - (void)shfx_viewDidLayoutSubviews {
     [self shfx_viewDidLayoutSubviews];
     NSString *clsName = NSStringFromClass([self class]);
-    if ([clsName isEqualToString:@"SHLicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
+    if ([clsName isEqualToString:@"GELicenseVC"] || [clsName isEqualToString:@"LealLic"]) {
         SHInstallBgGifInView(self.view, YES);
         SHApplyLiveThemeToView(self.view, YES);
     } else if ([clsName isEqualToString:@"LealSet"]) {
@@ -1853,7 +1853,7 @@ static BOOL SHIsTargetLogoName(NSString *s) {
         SHApplyLiveThemeToView(self.view, NO);
         SHApplyRemoteFeaturesToLealVC(self);
     } else if ([clsName isEqualToString:@"LealHost"]) {
-        UIView *bg = [self.view viewWithTag:kSHLicGifTag];
+        UIView *bg = [self.view viewWithTag:kGELicGifTag];
         if (bg && !CGRectEqualToRect(bg.frame, self.view.bounds)) {
             bg.frame = self.view.bounds;
         }
@@ -1890,7 +1890,7 @@ static NSNumber *SHVerifyWithVercelPanel(NSString *rawKey, NSString * __autorele
                                                    timeoutInterval:7.0];
     req.HTTPMethod = @"POST";
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [req setValue:@"STAR-HACKS-iOS/4.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"GLOBAL-EXTERNAL-iOS/4.0" forHTTPHeaderField:@"User-Agent"];
 
     NSDictionary *payload = @{
         @"key": cleanKey,
@@ -1943,11 +1943,11 @@ static NSNumber *SHVerifyWithVercelPanel(NSString *rawKey, NSString * __autorele
         NSInteger maxDev = [dict[@"maxDevices"] integerValue];
         NSInteger usedDev = [dict[@"usedDevices"] integerValue];
         if (expEpoch > 1000000000.0) {
-            [ud setDouble:expEpoch forKey:kSHKeyExpiryDefaultsKey];
+            [ud setDouble:expEpoch forKey:kGEKeyExpiryDefaultsKey];
         }
-        [ud setInteger:maxDev forKey:kSHKeyMaxDevDefaultsKey];
-        [ud setInteger:usedDev forKey:kSHKeyUsedDevDefaultsKey];
-        [ud setObject:@"Panel" forKey:kSHKeySourceDefaultsKey];
+        [ud setInteger:maxDev forKey:kGEKeyMaxDevDefaultsKey];
+        [ud setInteger:usedDev forKey:kGEKeyUsedDevDefaultsKey];
+        [ud setObject:@"Panel" forKey:kGEKeySourceDefaultsKey];
         [ud setObject:@{
             @"key": cleanKey,
             @"expires": @(expEpoch),
@@ -1987,7 +1987,7 @@ static void SHHookLicenseClasses(void) {
     static BOOL didHookKeyAuth  = NO;
     static BOOL didHookSetTab   = NO;
 
-    Class keyAuthCls = NSClassFromString(@"SHKeyAuth");
+    Class keyAuthCls = NSClassFromString(@"GEKeyAuth");
     if (keyAuthCls && !didHookKeyAuth) {
         SEL ksel = NSSelectorFromString(@"validateKey:message:");
         Method km = class_getClassMethod(keyAuthCls, ksel);
@@ -2035,7 +2035,7 @@ static void SHHookLicenseClasses(void) {
         }
     }
 
-    Class licVC = NSClassFromString(@"SHLicenseVC");
+    Class licVC = NSClassFromString(@"GELicenseVC");
     if (licVC) {
         if (!didHookStatus) {
             SEL sel = NSSelectorFromString(@"setStatus:color:");
@@ -2217,11 +2217,11 @@ static void SHSyncSavedLicenseKey(NSString *rawKey) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if (clean.length > 0) {
         [ud setObject:clean forKey:@"SHR_LICENSE_KEY"];
-        [ud setObject:clean forKey:@"SHLic.license.key"];
+        [ud setObject:clean forKey:@"GELic.license.key"];
         [ud setObject:clean forKey:@"verdict.license.key"];
     } else {
         [ud removeObjectForKey:@"SHR_LICENSE_KEY"];
-        [ud removeObjectForKey:@"SHLic.license.key"];
+        [ud removeObjectForKey:@"GELic.license.key"];
         [ud removeObjectForKey:@"verdict.license.key"];
         [ud removeObjectForKey:kSHPanelKeyCacheKey];
     }
@@ -2236,7 +2236,7 @@ static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasi
         if (outMsg && panelMsg.length > 0) *outMsg = panelMsg;
         return [pv boolValue];
     }
-    Class ka = NSClassFromString(@"SHKeyAuth");
+    Class ka = NSClassFromString(@"GEKeyAuth");
     if (ka) {
         SEL sel = NSSelectorFromString(@"validateKey:message:");
         Method m = class_getClassMethod(ka, sel);
@@ -2308,7 +2308,7 @@ static BOOL SHValidateLicenseKeyCombined(NSString *key, NSString * __autoreleasi
     logoView.layer.borderWidth = 1.5;
     logoView.layer.borderColor = [accent colorWithAlphaComponent:0.65].CGColor;
     objc_setAssociatedObject(logoView, kSHLogoMarkKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UIImage *logoImg = SHCustomLogoImage() ?: [UIImage imageNamed:@"StarHacksLogo"];
+    UIImage *logoImg = SHCustomLogoImage() ?: [UIImage imageNamed:@"GlobalExternalLogo"];
     logoView.image = logoImg;
     [NSLayoutConstraint activateConstraints:@[
         [logoView.widthAnchor constraintEqualToConstant:88],
@@ -2548,7 +2548,7 @@ static void SHEnsureGateVisibleIfNeeded(BOOL allowEmergency) {
         [gSHEmergencyWin makeKeyAndVisible];
         return;
     }
-    UIViewController *lic = gSHLicVC;
+    UIViewController *lic = gGELicVC;
     if (lic && lic.isViewLoaded && lic.view.window && !lic.view.window.hidden && lic.view.window.alpha > 0.05f) {
         return;
     }
@@ -2592,7 +2592,7 @@ static void SHEnsureGateVisibleIfNeeded(BOOL allowEmergency) {
             id gate = fnShared((id)gCls, NSSelectorFromString(@"shared"));
             if (gate) {
                 Method pm = class_getInstanceMethod(gCls, NSSelectorFromString(@"presentGateWithScene:"));
-                if (pm && (!gSHLicVC || !gSHLicVC.view.window)) {
+                if (pm && (!gGELicVC || !gGELicVC.view.window)) {
                     void (*fnPresent)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(pm);
                     fnPresent(gate, NSSelectorFromString(@"presentGateWithScene:"), SHFallbackWindowScene());
                 } else {
@@ -2606,16 +2606,16 @@ static void SHEnsureGateVisibleIfNeeded(BOOL allowEmergency) {
         }
     }
 
-    UIViewController *afterLic = gSHLicVC;
+    UIViewController *afterLic = gGELicVC;
     if (allowEmergency && (!afterLic || !afterLic.isViewLoaded || !afterLic.view.window || afterLic.view.window.hidden)) {
         SHPresentEmergencyGate();
     }
 }
 
-@interface SHMediaFXBoot : NSObject
+@interface GEMediaFXBoot : NSObject
 @end
 
-@implementation SHMediaFXBoot
+@implementation GEMediaFXBoot
 
 + (void)load {
     static dispatch_once_t once;

@@ -1,10 +1,10 @@
-@echo off
+﻿@echo off
 echo ============================================
 echo Verificando IPA base de GitHub Release
 echo ============================================
 echo.
 echo Descargando IPA base...
-curl -L -o "C:\Users\luisd\Downloads\STAR_HACKS_v4_MEDIA_verificar.ipa" "https://github.com/luisdavidgarza385/STAR-HACKS-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa"
+curl -L -o "C:\Users\luisd\Downloads\STAR_HACKS_v4_MEDIA_verificar.ipa" "https://github.com/luisdavidgarza385/GLOBAL-EXTERNAL-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa"
 echo.
 echo Renombrando a ZIP...
 copy "C:\Users\luisd\Downloads\STAR_HACKS_v4_MEDIA_verificar.ipa" "C:\Users\luisd\Downloads\STAR_HACKS_v4_MEDIA_verificar.zip"

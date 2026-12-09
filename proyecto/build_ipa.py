@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 build_ipa.py — reempaqueta una carpeta Payload en un .ipa listo para firmar.
@@ -12,7 +12,7 @@ Sirve para el ciclo de trabajo normal cuando programas encima de la app:
 
 Uso:
     python3 build_ipa.py Payload/ salida.ipa
-    python3 build_ipa.py Payload/ salida.ipa --dylib SHLic.dylib --dylib LealAIM.dylib
+    python3 build_ipa.py Payload/ salida.ipa --dylib GELic.dylib --dylib LealAIM.dylib
 
 Con --dylib copia esos archivos dentro de <App>.app (útil para reemplazar por
 una versión compilada tuya). Recuerda que en iOS sin jailbreak el binario

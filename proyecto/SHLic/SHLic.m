@@ -1,8 +1,8 @@
+﻿//
+//  GELic.m
+//  Global External - módulo de licencias (implementación)
 //
-//  SHLic.m
-//  STAR HACKS - módulo de licencias (implementación)
-//
-//  Compilar junto a SHLic.h dentro del target de tu app (o dentro de tu
+//  Compilar junto a GELic.h dentro del target de tu app (o dentro de tu
 //  propio dylib). No depende de nada externo: Foundation + UIKit.
 //
 //  Qué resuelve:
@@ -11,34 +11,34 @@
 //     puedes borrar la licencia y meter otra en el mismo momento.
 //   · Si la key está atada a otro dispositivo, lo dice claro.
 //   · Si no hay servidor configurado, todo se valida en local
-//     (SHLicKeys.plist dentro del bundle).
+//     (GELicKeys.plist dentro del bundle).
 //   · No hay dos pantallas peleándose: este módulo es la ÚNICA puerta.
 //
 
-#import "SHLic.h"
+#import "GELic.h"
 
 // ---------------------------------------------------------------------------
 // Ajustes
 // ---------------------------------------------------------------------------
 
-static NSString *const kSHLicUDKey      = @"SHLic.license.key";
-static NSString *const kSHLicUDDate     = @"SHLic.license.date";
-static NSString *const kSHLicKeysPlist  = @"SHLicKeys";
+static NSString *const kGELicUDKey      = @"GELic.license.key";
+static NSString *const kGELicUDDate     = @"GELic.license.date";
+static NSString *const kGELicKeysPlist  = @"GELicKeys";
 
 // La key maestra. Cámbiala por la tuya si quieres.
-static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
+static NSString *const kGELicMasterKey  = @"GLOBAL-EXTERNAL-6RGTS-GTA";
 
-@implementation SHLicResult
-+ (instancetype)result:(SHLicStatus)status message:(NSString *)message expires:(NSDate *)expires {
-    SHLicResult *r = [SHLicResult new];
+@implementation GELicResult
++ (instancetype)result:(GELicStatus)status message:(NSString *)message expires:(NSDate *)expires {
+    GELicResult *r = [GELicResult new];
     r.status    = status;
-    r.valid     = (status == SHLicStatusValid);
+    r.valid     = (status == GELicStatusValid);
     r.message   = message ?: @"";
     r.expiresAt = expires;
     return r;
 }
 - (NSString *)description {
-    return [NSString stringWithFormat:@"<SHLicResult status=%ld valid=%d msg=%@>",
+    return [NSString stringWithFormat:@"<GELicResult status=%ld valid=%d msg=%@>",
             (long)self.status, self.valid, self.message];
 }
 @end
@@ -47,7 +47,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 // Configuración
 // ---------------------------------------------------------------------------
 
-@interface SHLicConfig ()
+@interface GELicConfig ()
 @property (nonatomic, copy, readwrite) NSString *appName;
 @property (nonatomic, copy, readwrite) NSString *masterKey;
 @property (nonatomic, copy, readwrite) NSString *serverURL;
@@ -56,20 +56,20 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 @property (nonatomic, copy, readwrite) NSString *ownerID;
 @end
 
-@implementation SHLicConfig
+@implementation GELicConfig
 + (instancetype)shared {
-    static SHLicConfig *s;
+    static GELicConfig *s;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        s = [SHLicConfig new];
-        s.appName   = @"STAR HACKS";
-        s.masterKey = kSHLicMasterKey;
+        s = [GELicConfig new];
+        s.appName   = @"Global External";
+        s.masterKey = kGELicMasterKey;
         // Vacío = 100% offline. Si algún día montas tu API, ponla aquí:
         // s.serverURL = @"https://tu-api.com/licencias/check";
         s.serverURL = @"";
         s.discord   = @"https://discord.gg/WRhZvHGV3R";
         s.whatsapp  = @"https://wa.me/50232509982";
-        s.ownerID   = @"STAR-HACKS";
+        s.ownerID   = @"GLOBAL-EXTERNAL";
     });
     return s;
 }
@@ -79,18 +79,18 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 // Almacén local (key guardada + HWID)
 // ---------------------------------------------------------------------------
 
-@interface SHLicStore ()
+@interface GELicStore ()
 @property (nonatomic, copy, readwrite) NSString *hwid;
 @property (nonatomic, copy, readwrite) NSString *savedKey;
 @property (nonatomic, strong, readwrite) NSDate *savedAt;
 @end
 
-@implementation SHLicStore
+@implementation GELicStore
 
 + (instancetype)shared {
-    static SHLicStore *s;
+    static GELicStore *s;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [SHLicStore new]; });
+    dispatch_once(&once, ^{ s = [GELicStore new]; });
     return s;
 }
 
@@ -107,8 +107,8 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
         _hwid = [vid copy];
 
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        _savedKey = [[ud stringForKey:kSHLicUDKey] copy];
-        _savedAt  = [ud objectForKey:kSHLicUDDate];
+        _savedKey = [[ud stringForKey:kGELicUDKey] copy];
+        _savedAt  = [ud objectForKey:kGELicUDDate];
     }
     return self;
 }
@@ -119,8 +119,8 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     _savedKey = [clean copy];
     _savedAt  = [NSDate date];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setObject:clean    forKey:kSHLicUDKey];
-    [ud setObject:_savedAt forKey:kSHLicUDDate];
+    [ud setObject:clean    forKey:kGELicUDKey];
+    [ud setObject:_savedAt forKey:kGELicUDDate];
     [ud synchronize];
 }
 
@@ -128,8 +128,8 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     _savedKey = nil;
     _savedAt  = nil;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud removeObjectForKey:kSHLicUDKey];
-    [ud removeObjectForKey:kSHLicUDDate];
+    [ud removeObjectForKey:kGELicUDKey];
+    [ud removeObjectForKey:kGELicUDDate];
     [ud synchronize];
 }
 
@@ -138,7 +138,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     NSString *s = [key stringByTrimmingCharactersInSet:
                    [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     // Quitamos espacios raros y pasamos todo a mayúsculas: así da igual
-    // si el usuario escribe "star-hacks-6rgts-gta" o con un espacio delante.
+    // si el usuario escribe "GLOBAL-EXTERNAL-6rgts-gta" o con un espacio delante.
     s = [s stringByReplacingOccurrencesOfString:@"\u00A0" withString:@""];
     s = [s stringByReplacingOccurrencesOfString:@" " withString:@""];
     return [s uppercaseString];
@@ -150,26 +150,26 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 // Validador
 // ---------------------------------------------------------------------------
 
-@implementation SHLicValidator
+@implementation GELicValidator
 
-+ (SHLicResult *)validateKey:(NSString *)key {
-    NSString *k = [[SHLicStore shared] sanitize:key];
++ (GELicResult *)validateKey:(NSString *)key {
+    NSString *k = [[GELicStore shared] sanitize:key];
 
     if (k.length == 0) {
-        return [SHLicResult result:SHLicStatusNone
+        return [GELicResult result:GELicStatusNone
                            message:@"Escribe tu licencia."
                            expires:nil];
     }
 
     // 1) Key maestra: entra siempre, es permanente y no se consulta al servidor.
-    NSString *master = [SHLicConfig shared].masterKey;
-    if (master.length && [k isEqualToString:[[SHLicStore shared] sanitize:master]]) {
-        return [SHLicResult result:SHLicStatusValid
+    NSString *master = [GELicConfig shared].masterKey;
+    if (master.length && [k isEqualToString:[[GELicStore shared] sanitize:master]]) {
+        return [GELicResult result:GELicStatusValid
                            message:@"Licencia permanente activada."
                            expires:nil];
     }
 
-    // 2) Lista local de keys (SHLicKeys.plist en el bundle).
+    // 2) Lista local de keys (GELicKeys.plist en el bundle).
     NSDictionary *table = [self localKeys];
     id entry = table[k];
     if (entry) {
@@ -177,25 +177,25 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     }
 
     // 3) Servidor (sólo si está configurado).
-    NSString *url = [SHLicConfig shared].serverURL;
+    NSString *url = [GELicConfig shared].serverURL;
     if (url.length > 0) {
-        SHLicResult *remote = [self validateRemote:k url:url];
+        GELicResult *remote = [self validateRemote:k url:url];
         if (remote) return remote;
-        return [SHLicResult result:SHLicStatusOffline
+        return [GELicResult result:GELicStatusOffline
                            message:@"No hay conexión con el servidor de licencias. Revisa tu internet."
                            expires:nil];
     }
 
     // 4) Nada: la key no existe.
-    return [SHLicResult result:SHLicStatusInvalid
+    return [GELicResult result:GELicStatusInvalid
                        message:@"Licencia no válida. Revisa que la copiaste completa."
                        expires:nil];
 }
 
-+ (SHLicResult *)validateSavedKey {
-    NSString *saved = [SHLicStore shared].savedKey;
++ (GELicResult *)validateSavedKey {
+    NSString *saved = [GELicStore shared].savedKey;
     if (saved.length == 0) {
-        return [SHLicResult result:SHLicStatusNone message:@"" expires:nil];
+        return [GELicResult result:GELicStatusNone message:@"" expires:nil];
     }
     return [self validateKey:saved];
 }
@@ -206,11 +206,11 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     static NSDictionary *table;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSURL *u = [[NSBundle mainBundle] URLForResource:kSHLicKeysPlist
+        NSURL *u = [[NSBundle mainBundle] URLForResource:kGELicKeysPlist
                                            withExtension:@"plist"];
         if (!u) {
             NSDictionary *d = [[NSBundle mainBundle]
-                               objectForInfoDictionaryKey:kSHLicKeysPlist];
+                               objectForInfoDictionaryKey:kGELicKeysPlist];
             table = [d isKindOfClass:[NSDictionary class]] ? d : @{};
         } else {
             NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:u];
@@ -224,7 +224,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 //   "permanente"  /  "permanent"  /  "never"   -> no vence
 //   "2027-12-31"  /  "2027-12-31 23:59"        -> vence ese día
 //   diccionario { "expira": "...", "hwid": "...", "baneada": true }
-+ (SHLicResult *)evaluate:(id)entry forKey:(NSString *)key {
++ (GELicResult *)evaluate:(id)entry forKey:(NSString *)key {
     NSString *expira = nil;
     NSString *hwid   = nil;
     BOOL banned = NO;
@@ -238,7 +238,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     }
 
     if (banned) {
-        return [SHLicResult result:SHLicStatusBanned
+        return [GELicResult result:GELicStatusBanned
                            message:@"Licencia bloqueada. Contacta con soporte."
                            expires:nil];
     }
@@ -256,12 +256,12 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
         if (!date) {
             // Formato raro: no lo damos por vencido, lo damos por permanente
             // pero sin fecha (mejor entrar que quedarse fuera por un typo).
-            return [SHLicResult result:SHLicStatusValid
+            return [GELicResult result:GELicStatusValid
                                message:@"Licencia activada."
                                expires:nil];
         }
         if ([date timeIntervalSinceNow] <= 0) {
-            return [SHLicResult result:SHLicStatusExpired
+            return [GELicResult result:GELicStatusExpired
                                message:[NSString stringWithFormat:
                                         @"Licencia expirada el %@.\nBorra la licencia y pon otra.",
                                         [self formatDate:date]]
@@ -270,26 +270,26 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
         // Aviso si le queda poco.
         NSTimeInterval left = [date timeIntervalSinceNow];
         if (left < 86400 * 3) {
-            return [SHLicResult result:SHLicStatusValid
+            return [GELicResult result:GELicStatusValid
                                message:[NSString stringWithFormat:
                                         @"Licencia válida hasta %@ (te quedan %d días).",
                                         [self formatDate:date],
                                         (int)(left / 86400)]
                                expires:date];
         }
-        return [SHLicResult result:SHLicStatusValid
+        return [GELicResult result:GELicStatusValid
                            message:[NSString stringWithFormat:@"Licencia válida hasta %@.",
                                     [self formatDate:date]]
                            expires:date];
     }
 
-    if (hwid.length && ![hwid isEqualToString:[SHLicStore shared].hwid]) {
-        return [SHLicResult result:SHLicStatusOtherDevice
+    if (hwid.length && ![hwid isEqualToString:[GELicStore shared].hwid]) {
+        return [GELicResult result:GELicStatusOtherDevice
                            message:@"Esta licencia está activada en otro dispositivo."
                            expires:nil];
     }
 
-    return [SHLicResult result:SHLicStatusValid
+    return [GELicResult result:GELicStatusValid
                        message:@"Licencia permanente activada."
                        expires:nil];
 }
@@ -326,7 +326,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 }
 
 // Validación remota: espera JSON { "ok": true, "expira": "2027-01-01", "mensaje": "..." }
-+ (SHLicResult *)validateRemote:(NSString *)key url:(NSString *)urlString {
++ (GELicResult *)validateRemote:(NSString *)key url:(NSString *)urlString {
     NSURL *url = [NSURL URLWithString:urlString];
     if (!url) return nil;
 
@@ -334,7 +334,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     req.HTTPMethod = @"POST";
     req.timeoutInterval = 12.0;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    NSDictionary *body = @{ @"key": key, @"hwid": [SHLicStore shared].hwid };
+    NSDictionary *body = @{ @"key": key, @"hwid": [GELicStore shared].hwid };
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
 
     __block NSData *data = nil;
@@ -359,12 +359,12 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     NSString *estado = [json[@"estado"] ?: json[@"status"] ?: @"" lowercaseString];
 
     if ([estado isEqualToString:@"banned"] || [estado isEqualToString:@"baneada"]) {
-        return [SHLicResult result:SHLicStatusBanned
+        return [GELicResult result:GELicStatusBanned
                            message:msg.length ? msg : @"Licencia bloqueada."
                            expires:nil];
     }
     if ([estado isEqualToString:@"expired"] || [estado isEqualToString:@"expirada"]) {
-        return [SHLicResult result:SHLicStatusExpired
+        return [GELicResult result:GELicStatusExpired
                            message:msg.length ? msg : @"Licencia expirada."
                            expires:[self parseDate:json[@"expira"]]];
     }
@@ -372,16 +372,16 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     if (ok) {
         NSDate *exp = [self parseDate:json[@"expira"] ?: json[@"expires"]];
         if (exp && [exp timeIntervalSinceNow] <= 0) {
-            return [SHLicResult result:SHLicStatusExpired
+            return [GELicResult result:GELicStatusExpired
                                message:@"Licencia expirada."
                                expires:exp];
         }
-        return [SHLicResult result:SHLicStatusValid
+        return [GELicResult result:GELicStatusValid
                            message:msg.length ? msg : @"Licencia activada."
                            expires:exp];
     }
 
-    return [SHLicResult result:SHLicStatusInvalid
+    return [GELicResult result:GELicStatusInvalid
                        message:msg.length ? msg : @"Licencia no válida."
                        expires:nil];
 }
@@ -392,7 +392,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 // Puerta (pantalla de activación)
 // ---------------------------------------------------------------------------
 
-@interface SHLicGate () <UITextFieldDelegate>
+@interface GELicGate () <UITextFieldDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) UITextField *field;
 @property (nonatomic, strong) UILabel *status;
@@ -401,18 +401,18 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 @property (nonatomic, strong) UIActivityIndicatorView *spin;
 @end
 
-@implementation SHLicGate
+@implementation GELicGate
 
 + (instancetype)shared {
-    static SHLicGate *s;
+    static GELicGate *s;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [SHLicGate new]; });
+    dispatch_once(&once, ^{ s = [GELicGate new]; });
     return s;
 }
 
 - (void)start {
     dispatch_async(dispatch_get_main_queue(), ^{
-        SHLicResult *r = [SHLicValidator validateSavedKey];
+        GELicResult *r = [GELicValidator validateSavedKey];
         if (r.valid) {
             if (self.onSuccess) self.onSuccess();
             return;
@@ -422,7 +422,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 }
 
 - (BOOL)isLicensed {
-    return [SHLicValidator validateSavedKey].valid;
+    return [GELicValidator validateSavedKey].valid;
 }
 
 - (void)present {
@@ -435,7 +435,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 
         CGFloat w = vc.view.bounds.size.width;
 
-        UILabel *title = [self label:@"STAR HACKS"
+        UILabel *title = [self label:@"Global External"
                                 size:26
                               weight:UIFontWeightHeavy
                                color:[UIColor whiteColor]];
@@ -475,7 +475,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 
         // Si ya había una key guardada (aunque esté vencida) la mostramos
         // seleccionada: así se ve cuál es y se puede borrar de un toque.
-        NSString *saved = [SHLicStore shared].savedKey;
+        NSString *saved = [GELicStore shared].savedKey;
         if (saved.length) {
             _field.text = saved;
             [_field becomeFirstResponder];
@@ -548,7 +548,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     [self.field resignFirstResponder];
     NSString *key = self.field.text;
 
-    if ([[[SHLicStore shared] sanitize:key] length] == 0) {
+    if ([[[GELicStore shared] sanitize:key] length] == 0) {
         [self setStatus:@"Escribe tu licencia." color:[UIColor systemOrangeColor]];
         return;
     }
@@ -559,14 +559,14 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
     [self setStatus:@"Comprobando..." color:[UIColor colorWithWhite:1 alpha:0.6]];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        SHLicResult *r = [SHLicValidator validateKey:key];
+        GELicResult *r = [GELicValidator validateKey:key];
         dispatch_async(dispatch_get_main_queue(), ^{
             [self.spin stopAnimating];
             self.activate.enabled = YES;
             self.activate.alpha = 1.0;
 
             if (r.valid) {
-                [[SHLicStore shared] saveKey:key];
+                [[GELicStore shared] saveKey:key];
                 [self setStatus:r.message color:[UIColor systemGreenColor]];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
@@ -577,22 +577,22 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 
             // Mensajes claros, sin rollos:
             switch (r.status) {
-                case SHLicStatusExpired: {
+                case GELicStatusExpired: {
                     // Guardamos igualmente para que se vea cuál venció y
                     // pueda borrarla; NO bloqueamos el campo.
-                    [[SHLicStore shared] saveKey:key];
+                    [[GELicStore shared] saveKey:key];
                     [self setStatus:r.message color:[UIColor systemOrangeColor]];
                     [self.wipe setTitle:@"Borrar esta licencia vencida"
                                forState:UIControlStateNormal];
                     break;
                 }
-                case SHLicStatusBanned:
+                case GELicStatusBanned:
                     [self setStatus:r.message color:[UIColor systemRedColor]];
                     break;
-                case SHLicStatusOtherDevice:
+                case GELicStatusOtherDevice:
                     [self setStatus:r.message color:[UIColor systemRedColor]];
                     break;
-                case SHLicStatusOffline:
+                case GELicStatusOffline:
                     [self setStatus:r.message color:[UIColor systemOrangeColor]];
                     break;
                 default:
@@ -605,7 +605,7 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 }
 
 - (void)wipeTapped {
-    [[SHLicStore shared] clearKey];
+    [[GELicStore shared] clearKey];
     self.field.text = @"";
     [self.wipe setTitle:@"Borrar licencia y poner otra" forState:UIControlStateNormal];
     [self setStatus:@"Licencia borrada. Escribe la nueva y pulsa ACTIVAR."
@@ -650,6 +650,6 @@ static NSString *const kSHLicMasterKey  = @"STAR-HACKS-6RGTS-GTA";
 
 // ---------------------------------------------------------------------------
 
-BOOL SHLicIsActive(void) {
-    return [[SHLicGate shared] isLicensed];
+BOOL GELicIsActive(void) {
+    return [[GELicGate shared] isLicensed];
 }

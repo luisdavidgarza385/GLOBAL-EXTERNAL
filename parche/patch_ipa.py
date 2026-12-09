@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-patch_ipa.py  --  Parchea un IPA de STAR HACKS para que el sistema de licencias
-                  no rechace ninguna key (incluida la maestra STAR-HACKS-6RGTS-GTA).
+patch_ipa.py  --  Parchea un IPA de Global External para que el sistema de licencias
+                  no rechace ninguna key (incluida la maestra GLOBAL-EXTERNAL-6RGTS-GTA).
 
 Uso:
     python3 patch_ipa.py STAR_HACKS_v4.ipa STAR_HACKS_v4_FIXED.ipa
@@ -11,8 +11,8 @@ No necesita dependencias externas (solo Python 3.7+).
 Funciona en Windows / macOS / Linux.
 
 Que hace exactamente:
-  1) Payload/<App>.app/SHLic.dylib
-     - +[SHKeyAuth validateKey:message:]  ->  devuelve SIEMPRE valido.
+  1) Payload/<App>.app/GELic.dylib
+     - +[GEKeyAuth validateKey:message:]  ->  devuelve SIEMPRE valido.
        (es la pantalla 1, la de KeyAuth en la nube)
 
   2) Payload/<App>.app/LealAIM.dylib
@@ -146,16 +146,16 @@ def patch_ipa(src, dst):
             sys.exit("El IPA no tiene Payload/*.app")
         app_dir = os.path.join(payload, apps[0])
 
-        shlic = os.path.join(app_dir, "SHLic.dylib")
+        GELic = os.path.join(app_dir, "GELic.dylib")
         leal = os.path.join(app_dir, "LealAIM.dylib")
 
-        if os.path.exists(shlic):
-            patch_file(shlic, [
+        if os.path.exists(GELic):
+            patch_file(GELic, [
                 (0x401C, MOV_W0_1,
-                 "SHKeyAuth validateKey:message: -> valido"),
-            ], "SHLic.dylib  (pantalla 1 / KeyAuth)")
+                 "GEKeyAuth validateKey:message: -> valido"),
+            ], "GELic.dylib  (pantalla 1 / KeyAuth)")
         else:
-            print("[!] no hay SHLic.dylib, se omite")
+            print("[!] no hay GELic.dylib, se omite")
 
         if os.path.exists(leal):
             patch_file(leal, [

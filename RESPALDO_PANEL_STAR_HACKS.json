@@ -1,8 +1,8 @@
-{
+﻿{
   "exportedAt": "2026-12-08T03:18:19.198Z",
   "config": {
-    "projectId": "proj_starhacks",
-    "projectName": "STAR HACKS",
+    "projectId": "proj_GlobalExternal",
+    "projectName": "Global External",
     "appName": "ggssgxxh",
     "developerName": "ggssgxxh",
     "bundleId": "com.apple.mobile.MobileHouseArrest",
@@ -30,7 +30,7 @@
       "Audio FX",
       "AntiTamper"
     ],
-    "ipaDownloadUrl": "https://github.com/luisdavidgarza385/STAR-HACKS-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa",
+    "ipaDownloadUrl": "https://github.com/luisdavidgarza385/GLOBAL-EXTERNAL-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa",
     "updatedAt": "2026-12-08T03:18:19.198Z",
     "updatedBy": "ManagerDev"
   },
@@ -41,7 +41,7 @@
       "key": "STAR-8835AF-DA678C-439320",
       "days": 30,
       "maxDevices": 1,
-      "note": "Cliente STAR HACKS",
+      "note": "Cliente Global External",
       "source": "panel",
       "revoked": false,
       "boundHwids": [
@@ -59,7 +59,7 @@
       "key": "STAR-A291B5-1AD204-5902DB",
       "days": 30,
       "maxDevices": 1,
-      "note": "Cliente STAR HACKS",
+      "note": "Cliente Global External",
       "source": "panel",
       "revoked": false,
       "boundHwids": [
@@ -76,7 +76,7 @@
   "users": [
     {
       "id": "usr_manager_dev",
-      "email": "manager@starhacks.app",
+      "email": "manager@GlobalExternal.app",
       "username": "ManagerDev",
       "rank": "developer",
       "active": true,

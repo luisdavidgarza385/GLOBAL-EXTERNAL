@@ -1,4 +1,4 @@
-@echo off
+﻿@echo off
 cd C:\Users\luisd\Downloads
 echo ============================================
 echo Verificando dylibs en IPA descargado...
@@ -9,7 +9,7 @@ if exist "STAR_HACKS_IPA_VERIFICAR" rd /s /q "STAR_HACKS_IPA_VERIFICAR"
 if exist "STAR_HACKS_v4_MEDIA_verificar.zip" del "STAR_HACKS_v4_MEDIA_verificar.zip"
 
 echo Descargando IPA base desde GitHub Release...
-curl -L -o "STAR_HACKS_v4_MEDIA_verificar.ipa" "https://github.com/luisdavidgarza385/STAR-HACKS-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa"
+curl -L -o "STAR_HACKS_v4_MEDIA_verificar.ipa" "https://github.com/luisdavidgarza385/GLOBAL-EXTERNAL-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa"
 echo.
 
 echo Copiando a ZIP...
@@ -27,7 +27,7 @@ dir "STAR_HACKS_IPA_VERIFICAR\Payload\3106.app\*.dylib" /B
 echo.
 
 echo ============================================
-echo Si aparecen SHMediaFX.dylib, SHLic.dylib y LealAIM.dylib
+echo Si aparecen GEMediaFX.dylib, GELic.dylib y LealAIM.dylib
 echo entonces el IPA de GitHub SI tiene los dylibs.
 echo ============================================
 pause

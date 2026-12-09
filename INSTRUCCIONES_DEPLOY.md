@@ -1,4 +1,4 @@
-# ✅ Correcciones Aplicadas - STAR HACKS Panel Web
+﻿# ✅ Correcciones Aplicadas - Global External Panel Web
 
 ## 🔧 Cambios realizados en `ipa-builder.ts`
 
@@ -10,8 +10,8 @@ Se corrigieron 4 problemas críticos que causaban que los IPAs generados desde e
 
 ### 2. Verificación de dylibs críticos
 Se añadió validación que verifica la presencia de:
-- `SHMediaFX.dylib` (login de emergencia + SHEmergencyGateVC)
-- `SHLic.dylib` (SHGate + SHKeyAuth)  
+- `GEMediaFX.dylib` (login de emergencia + SHEmergencyGateVC)
+- `GELic.dylib` (SHGate + GEKeyAuth)  
 - `LealAIM.dylib` (LealHost + menú principal)
 
 **Si falta alguno**: lanza error explícito en vez de generar IPA corrupto silenciosamente.
@@ -23,7 +23,7 @@ Se añadió validación que verifica la presencia de:
 ### 4. Código añadido (líneas 346-373)
 ```typescript
 // Asegura permisos ejecutables para Mach-O y dylibs en iOS/ESign (crítico para carga de licencias)
-const criticalDylibs = ["SHMediaFX.dylib", "SHLic.dylib", "LealAIM.dylib"];
+const criticalDylibs = ["GEMediaFX.dylib", "GELic.dylib", "LealAIM.dylib"];
 let foundDylibs: string[] = [];
 
 for (const [name, entry] of Object.entries(zip.files)) {
@@ -70,7 +70,7 @@ c:\Users\luisd\Downloads\STAR_HACKS_KIT_DEV\web_panel\deploy.bat
 
 ### Opción 3: Dashboard de Vercel
 1. Ir a https://vercel.com/dashboard
-2. Buscar proyecto `star-hacks-panel`
+2. Buscar proyecto `GLOBAL-EXTERNAL-panel`
 3. Click en "Redeploy" con los cambios más recientes
 
 ---
@@ -78,12 +78,12 @@ c:\Users\luisd\Downloads\STAR_HACKS_KIT_DEV\web_panel\deploy.bat
 ## ✅ Verificación post-deploy
 
 ### 1. Confirmar que el IPA base de GitHub está actualizado
-- Ir a: https://github.com/luisdavidgarza385/STAR-HACKS-IOS/releases/tag/v4-media
+- Ir a: https://github.com/luisdavidgarza385/GLOBAL-EXTERNAL-IOS/releases/tag/v4-media
 - Verificar que `STAR_HACKS_v4_MEDIA.ipa` sea del commit `5efe290`
 - Verificar fecha/hora reciente del archivo
 
 ### 2. Probar generación de IPA desde el panel
-- Ir a https://star-hacks-panel.vercel.app
+- Ir a https://GLOBAL-EXTERNAL-panel.vercel.app
 - Iniciar sesión con tu cuenta
 - Crear un nuevo IPA con:
   - Nombre personalizado
@@ -97,8 +97,8 @@ c:\Users\luisd\Downloads\STAR_HACKS_KIT_DEV\web_panel\deploy.bat
 - Esto limpia los NSUserDefaults compartidos que pueden tener keys desincronizadas
 - Instala el nuevo IPA con ESign
 - Al abrir la app, **DEBE aparecer**:
-  - `SHLicenseVC` (pantalla de login de SHLic.dylib), O
-  - `SHEmergencyGateVC` (login de emergencia de SHMediaFX.dylib)
+  - `GELicenseVC` (pantalla de login de GELic.dylib), O
+  - `SHEmergencyGateVC` (login de emergencia de GEMediaFX.dylib)
 
 ### 4. Logs de consola iOS (si el login sigue sin aparecer)
 Captura logs con:
@@ -109,9 +109,9 @@ Filtra por: `3106` o `SH` o `SHFX`
 
 Busca líneas como:
 ```
-SHMediaFX.dylib loaded at 0x...
+GEMediaFX.dylib loaded at 0x...
 SHEmergencyGateVC presented
-SHLic.dylib not found
+GELic.dylib not found
 ```
 
 ---
@@ -122,7 +122,7 @@ SHLic.dylib not found
 
 1. **store.json apunta a IPA viejo**
    - Verificar que `ipaDownloadUrl` apunte a: 
-     `https://github.com/luisdavidgarza385/STAR-HACKS-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa`
+     `https://github.com/luisdavidgarza385/GLOBAL-EXTERNAL-IOS/releases/download/v4-media/STAR_HACKS_v4_MEDIA.ipa`
 
 2. **Caché de Vercel sirviendo IPA anterior**
    - Limpiar caché: Dashboard > Settings > Clear Build Cache
@@ -156,5 +156,5 @@ Después del deploy y prueba:
 
 **Fecha de corrección**: 8 de diciembre de 2024  
 **Commit iOS más reciente**: `5efe290` (SHEmergencyGateVC + validación de licencias)  
-**Panel web**: https://star-hacks-panel.vercel.app  
+**Panel web**: https://GLOBAL-EXTERNAL-panel.vercel.app  
 **Deployment ID previo**: `C9H3PgpWkcmmERhsuqqnrYcZN3jo`

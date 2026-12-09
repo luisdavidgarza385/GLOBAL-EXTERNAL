@@ -1,4 +1,4 @@
-// Tweak.x — STAR HACKS: gate de licencias por hook (no por parche de bytes)
+﻿// Tweak.x — Global External: gate de licencias por hook (no por parche de bytes)
 //
 // Ventaja frente a parchear el binario: si mañana sacan una version nueva,
 // las direcciones cambian pero las clases y funciones siguen llamandose igual,
@@ -12,18 +12,18 @@
 #import <substrate.h>
 
 // ---------------------------------------------------------------------------
-// 1) Pantalla 1 — SHLic.dylib / KeyAuth
-//    +[SHKeyAuth validateKey:message:] devuelve siempre valido.
+// 1) Pantalla 1 — GELic.dylib / KeyAuth
+//    +[GEKeyAuth validateKey:message:] devuelve siempre valido.
 // ---------------------------------------------------------------------------
 
-@interface SHKeyAuth : NSObject
+@interface GEKeyAuth : NSObject
 + (BOOL)validateKey:(id)key message:(id)msg;
 @end
 
-%hook SHKeyAuth
+%hook GEKeyAuth
 
 + (BOOL)validateKey:(id)key message:(id)msg {
-    NSLog(@"[SHLic] validateKey:%@ -> FORZADO OK", key);
+    NSLog(@"[GELic] validateKey:%@ -> FORZADO OK", key);
     return YES;
 }
 
@@ -35,10 +35,10 @@
 //    buena, y es la que manda a "Activa la licencia".
 // ---------------------------------------------------------------------------
 
-typedef BOOL (*SHLicensedFn)(void);
-static SHLicensedFn orig_licensed = NULL;
+typedef BOOL (*GELicensedFn)(void);
+static GELicensedFn orig_licensed = NULL;
 
-static BOOL sh_licensed(void) {
+static BOOL GE_licensed(void) {
     return YES;                 // siempre "hay licencia valida"
 }
 
@@ -46,15 +46,15 @@ static BOOL sh_licensed(void) {
 typedef void (*SHSaveFn)(id);
 static SHSaveFn orig_saveLicense = NULL;
 
-__attribute__((constructor)) static void shlic_init(void) {
+__attribute__((constructor)) static void GELic_init(void) {
     MSImageRef img = MSGetImageByName("/usr/lib/libLealAIM.dylib");
     if (!img) {
         // dentro del app bundle el path real es otro; se busca por simbolo
         void *sym = MSFindSymbol(NULL, "_licensed");
-        if (sym) MSHookFunction(sym, (void *)sh_licensed, (void **)&orig_licensed);
+        if (sym) MSHookFunction(sym, (void *)GE_licensed, (void **)&orig_licensed);
     } else {
         void *sym = MSFindSymbol(img, "_licensed");
-        if (sym) MSHookFunction(sym, (void *)sh_licensed, (void **)&orig_licensed);
+        if (sym) MSHookFunction(sym, (void *)GE_licensed, (void **)&orig_licensed);
     }
-    NSLog(@"[SHLic] gate instalado (licensed=%p)", orig_licensed);
+    NSLog(@"[GELic] gate instalado (licensed=%p)", orig_licensed);
 }

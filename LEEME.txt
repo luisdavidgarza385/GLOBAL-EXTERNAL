@@ -1,5 +1,5 @@
-========================================================================
- STAR HACKS v4 — KIT DE DESARROLLO (para seguir programando la IPA)
+﻿========================================================================
+ Global External v4 — KIT DE DESARROLLO (para seguir programando la IPA)
 ========================================================================
 
 Esto es lo que pediste: no solo el IPA arreglado, sino todo lo necesario
@@ -9,13 +9,13 @@ ESTRUCTURA
 ----------
   IPA_LISTO/STAR_HACKS_v4_FIXED.ipa   la app ya parcheada (firmar antes de instalar)
   IPA_ORIGINAL/STAR_HACKS_v4.ipa      el original sin tocar (sirve de base limpia)
-  proyecto/SHLic/SHLic.h / .m         módulo de licencias completo, listo para tu código
-  proyecto/keygen.py                  generador de licencias + SHLicKeys.plist
+  proyecto/GELic/GELic.h / .m         módulo de licencias completo, listo para tu código
+  proyecto/keygen.py                  generador de licencias + GELicKeys.plist
   proyecto/tweak/                     proyecto Theos (hook, para versiones futuras)
   proyecto/build_ipa.py               reempaqueta Payload/ -> .ipa
   parche/patch_ipa.py                 parcheador por offsets (la vía rápida)
   analisis/Offsets.md                 mapa de los dos gates + cómo recalcular
-  analisis/shlic_dis.txt              desensamblado del gate 1
+  analisis/GELic_dis.txt              desensamblado del gate 1
   analisis/leal_dis.txt               desensamblado del gate 2
   respaldo/*.dylib                    los dos dylibs originales
   LEEME.txt                           este archivo
@@ -25,12 +25,12 @@ ESTRUCTURA
 ========================================================================
 La app traía DOS sistemas de licencia, uno detrás del otro:
 
- · Pantalla 1 (SHLic.dylib) -> KeyAuth en la nube. Si la nube no responde o
+ · Pantalla 1 (GELic.dylib) -> KeyAuth en la nube. Si la nube no responde o
    la key no está en su base, dice "no válida" y te deja ahí.
 
  · Pantalla 2 (LealAIM.dylib, el "otro apartado de activar licencia") ->
    sistema Verdict. Valida contra Firebase y además parte la key por guiones
-   y exige EXACTAMENTE 2 trozos. STAR-HACKS-6RGTS-GTA da 4 trozos, así que
+   y exige EXACTAMENTE 2 trozos. GLOBAL-EXTERNAL-6RGTS-GTA da 4 trozos, así que
    el validador la rechazaba siempre, sin llegar ni a preguntar al servidor.
    Ese es el motivo real del "no válida la licencia".
 
@@ -40,8 +40,8 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
 ========================================================================
 2. QUÉ SE PARCHEÓ (en el binario, verificado)
 ========================================================================
- SHLic.dylib
-   +[SHKeyAuth validateKey:message:]  -> devuelve siempre válido (offset 0x401C)
+ GELic.dylib
+   +[GEKeyAuth validateKey:message:]  -> devuelve siempre válido (offset 0x401C)
 
  LealAIM.dylib
    validador local de pantalla 2      -> devuelve siempre válido (0xAB50)
@@ -54,7 +54,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
 ========================================================================
 3. LA KEY MAESTRA
 ========================================================================
-      STAR-HACKS-6RGTS-GTA
+      GLOBAL-EXTERNAL-6RGTS-GTA
 
   · permanente (no vence)      · funciona en cualquier dispositivo
   · funciona sin internet      · mayúsculas o minúsculas da igual
@@ -62,7 +62,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
  En esta build el parche acepta CUALQUIER key que escribas (lo más seguro
  contra rechazos raros). Si quieres que SOLO la maestra entre y las demás
  tengan que estar en tu lista o en tu servidor, usa el módulo de
- proyecto/SHLic — ahí la maestra se comprueba de verdad.
+ proyecto/GELic — ahí la maestra se comprueba de verdad.
 
 ========================================================================
 4. INSTALAR
@@ -75,7 +75,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
   Con Apple ID gratuito caduca a los 7 días (es de Apple, no del parche).
   Con certificado de pago dura un año.
 
-  Cambiar la licencia: Ajustes de iOS -> Almacenamiento -> STAR HACKS ->
+  Cambiar la licencia: Ajustes de iOS -> Almacenamiento -> Global External ->
   "Borrar datos", o desinstalar y reinstalar.
 
 ========================================================================
@@ -92,7 +92,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
  B) Reemplazar los dylibs por los tuyos
     ------------------------------------
     python3 proyecto/build_ipa.py Payload/ NUEVO.ipa \
-        --dylib ruta/SHLic.dylib --dylib ruta/LealAIM.dylib
+        --dylib ruta/GELic.dylib --dylib ruta/LealAIM.dylib
 
     Ojo: en iOS sin jailbreak el binario principal necesita el LC_LOAD_DYLIB
     del dylib. ESign lo hace si marcas la inyección al firmar; si no, usa
@@ -100,21 +100,21 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
 
  C) Meter el módulo de licencias en tu propio proyecto
     --------------------------------------------------
-    Copia proyecto/SHLic/SHLic.h y SHLic.m a tu proyecto Xcode.
+    Copia proyecto/GELic/GELic.h y GELic.m a tu proyecto Xcode.
 
-      #import "SHLic.h"
+      #import "GELic.h"
 
       // en application:didFinishLaunchingWithOptions:
-      [SHLicGate shared].onSuccess = ^{
+      [GELicGate shared].onSuccess = ^{
           // arranca tu interfaz normal
       };
-      [[SHLicGate shared] start];
+      [[GELicGate shared] start];
 
       // donde quieras comprobar
-      if (SHLicIsActive()) { ... }
+      if (GELicIsActive()) { ... }
 
-    La key maestra vive en SHLic.m:
-      static NSString *const kSHLicMasterKey = @"STAR-HACKS-6RGTS-GTA";
+    La key maestra vive en GELic.m:
+      static NSString *const kGELicMasterKey = @"GLOBAL-EXTERNAL-6RGTS-GTA";
 
     Comportamiento:
       · master             -> entra siempre, permanente, offline
@@ -124,7 +124,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
       · con servidor       -> POST {key, hwid} y espera
                               {ok, expira, mensaje, estado}
 
-    Lista local: SHLicKeys.plist en el bundle
+    Lista local: GELicKeys.plist en el bundle
       <key>STAR-KPXY-X226-C2N5</key> <string>2027-01-06</string>
       <key>STAR-AAAA-BBBB-CCCC</key> <string>permanente</string>
 
@@ -135,7 +135,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
                              recalculas el offset (analisis/Offsets.md, final).
 
     proyecto/tweak/       -> vía hook con Theos. No depende de offsets:
-                             engancha +[SHKeyAuth validateKey:message:] y la
+                             engancha +[GEKeyAuth validateKey:message:] y la
                              función licensed() de Verdict. Sobrevive a
                              actualizaciones. Compilar:
                                  cd proyecto/tweak
@@ -148,7 +148,7 @@ La app traía DOS sistemas de licencia, uno detrás del otro:
       python3 proyecto/keygen.py 10 --dias 30      # 10 de 30 días
       python3 proyecto/keygen.py 5  --prefijo VIP  # prefijo propio
 
-      Genera licencias.txt, SHLicKeys.plist y SHLicKeys.json.
+      Genera licencias.txt, GELicKeys.plist y GELicKeys.json.
       Formato PREFIJO-XXXX-XXXX-XXXX sin I, O, 0 ni 1 (para no confundir).
 
 ========================================================================

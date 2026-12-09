@@ -1,7 +1,7 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-keygen.py -- Generador de licencias para STAR HACKS
+keygen.py -- Generador de licencias para Global External
 
 Uso rápido:
     python3 keygen.py 20                 # 20 licencias permanentes
@@ -11,8 +11,8 @@ Uso rápido:
 
 Genera dos archivos en la carpeta actual:
     licencias.txt        -> lista para vender / repartir
-    SHLicKeys.plist      -> tabla que lee la app (métela en el bundle)
-    SHLicKeys.json       -> lo mismo en JSON, por si usas un backend
+    GELicKeys.plist      -> tabla que lee la app (métela en el bundle)
+    GELicKeys.json       -> lo mismo en JSON, por si usas un backend
 
 Formato de las keys:  PREFIJO-XXXX-XXXX-XXXX
 """
@@ -44,7 +44,7 @@ def fecha(dias):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Generador de licencias STAR HACKS")
+    ap = argparse.ArgumentParser(description="Generador de licencias Global External")
     ap.add_argument("cantidad", nargs="?", type=int, default=10,
                     help="cuántas licencias generar (por defecto 10)")
     ap.add_argument("--dias", type=int, default=0,
@@ -55,7 +55,7 @@ def main():
     args = ap.parse_args()
 
     if args.maestra:
-        print("Key maestra permanente: STAR-HACKS-6RGTS-GTA")
+        print("Key maestra permanente: GLOBAL-EXTERNAL-6RGTS-GTA")
         print("Entra siempre, en cualquier dispositivo, sin conexión.")
         return
 
@@ -72,22 +72,22 @@ def main():
     tabla = {k: expira for k in keys}
 
     with open("licencias.txt", "w", encoding="utf-8") as f:
-        f.write("# STAR HACKS - licencias generadas %s\n" %
+        f.write("# Global External - licencias generadas %s\n" %
                 datetime.now().strftime("%Y-%m-%d %H:%M"))
         f.write("# Validez: %s\n\n" % expira)
         for k in keys:
             f.write(k + "\n")
 
-    with open("SHLicKeys.plist", "wb") as f:
+    with open("GELicKeys.plist", "wb") as f:
         plistlib.dump(tabla, f, fmt=plistlib.FMT_XML)
 
-    with open("SHLicKeys.json", "w", encoding="utf-8") as f:
+    with open("GELicKeys.json", "w", encoding="utf-8") as f:
         json.dump(tabla, f, indent=2, ensure_ascii=False)
 
     print("Generadas %d licencias (%s)" % (len(keys), expira))
     print("  licencias.txt")
-    print("  SHLicKeys.plist   <- esta va dentro del bundle de la app")
-    print("  SHLicKeys.json")
+    print("  GELicKeys.plist   <- esta va dentro del bundle de la app")
+    print("  GELicKeys.json")
     print()
     for k in keys[:5]:
         print("  " + k)

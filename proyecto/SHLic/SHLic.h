@@ -1,6 +1,6 @@
-//
-//  SHLic.h
-//  STAR HACKS - módulo de licencias unificado
+﻿//
+//  GELic.h
+//  Global External - módulo de licencias unificado
 //
 //  Reemplaza el gate viejo (KeyAuth) y unifica el control de acceso.
 //  Con esto: la key maestra entra siempre, las keys vencidas avisan
@@ -10,25 +10,25 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
-typedef NS_ENUM(NSInteger, SHLicStatus) {
-    SHLicStatusNone = 0,      // no hay licencia guardada
-    SHLicStatusValid,         // licencia válida
-    SHLicStatusInvalid,       // la key no existe / no se reconoce
-    SHLicStatusExpired,       // la key existe pero ya venció
-    SHLicStatusBanned,        // la key está bloqueada
-    SHLicStatusOtherDevice,   // la key está atada a otro dispositivo
-    SHLicStatusOffline        // no hay servidor configurado y no está en la lista local
+typedef NS_ENUM(NSInteger, GELicStatus) {
+    GELicStatusNone = 0,      // no hay licencia guardada
+    GELicStatusValid,         // licencia válida
+    GELicStatusInvalid,       // la key no existe / no se reconoce
+    GELicStatusExpired,       // la key existe pero ya venció
+    GELicStatusBanned,        // la key está bloqueada
+    GELicStatusOtherDevice,   // la key está atada a otro dispositivo
+    GELicStatusOffline        // no hay servidor configurado y no está en la lista local
 };
 
-@interface SHLicResult : NSObject
-@property (nonatomic, assign) SHLicStatus status;
+@interface GELicResult : NSObject
+@property (nonatomic, assign) GELicStatus status;
 @property (nonatomic, assign) BOOL valid;
 @property (nonatomic, copy)   NSString *message;
 @property (nonatomic, strong) NSDate   *expiresAt;
-+ (instancetype)result:(SHLicStatus)status message:(NSString *)message expires:(NSDate *)expires;
++ (instancetype)result:(GELicStatus)status message:(NSString *)message expires:(NSDate *)expires;
 @end
 
-@interface SHLicConfig : NSObject
+@interface GELicConfig : NSObject
 + (instancetype)shared;
 @property (nonatomic, copy, readonly) NSString *appName;
 @property (nonatomic, copy, readonly) NSString *masterKey;   // key maestra permanente
@@ -38,7 +38,7 @@ typedef NS_ENUM(NSInteger, SHLicStatus) {
 @property (nonatomic, copy, readonly) NSString *ownerID;
 @end
 
-@interface SHLicStore : NSObject
+@interface GELicStore : NSObject
 + (instancetype)shared;
 @property (nonatomic, copy, readonly) NSString *hwid;
 @property (nonatomic, copy, readonly) NSString *savedKey;
@@ -47,14 +47,14 @@ typedef NS_ENUM(NSInteger, SHLicStatus) {
 - (void)clearKey;
 @end
 
-@interface SHLicValidator : NSObject
+@interface GELicValidator : NSObject
 // Validación sincrónica (úsala en background).
-+ (SHLicResult *)validateKey:(NSString *)key;
++ (GELicResult *)validateKey:(NSString *)key;
 // Valida la key guardada ahora mismo.
-+ (SHLicResult *)validateSavedKey;
++ (GELicResult *)validateSavedKey;
 @end
 
-@interface SHLicGate : NSObject
+@interface GELicGate : NSObject
 + (instancetype)shared;
 - (void)start;              // arranca el chequeo silencioso (llamarlo al iniciar la app)
 - (void)present;            // muestra la pantalla de activación
@@ -64,4 +64,4 @@ typedef NS_ENUM(NSInteger, SHLicStatus) {
 @end
 
 // Atajo para el resto del código:
-BOOL SHLicIsActive(void);
+BOOL GELicIsActive(void);
