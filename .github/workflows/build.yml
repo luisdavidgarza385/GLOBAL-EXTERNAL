@@ -19,6 +19,7 @@ jobs:
           set -e
           export THEOS=$HOME/theos
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          brew install ldid
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
           mkdir -p "$THEOS/sdks"
           curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz \
