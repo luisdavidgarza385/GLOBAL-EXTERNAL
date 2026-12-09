@@ -1,0 +1,47 @@
+name: Build Global External (.deb)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar Theos + SDKs
+        run: |
+          set -e
+          export THEOS=$HOME/theos
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/sdks"
+          curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz \
+            | tar xz -C /tmp
+          mv /tmp/sdks-master/*.sdk "$THEOS/sdks/"
+
+      - name: Compilar
+        run: |
+          set -e
+          export THEOS=$HOME/theos
+          export PATH="$THEOS/bin:$PATH"
+          make clean || true
+          make package FINALPACKAGE=1
+          ls -la packages/
+
+      - name: Subir .deb como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlobalExternal-deb
+          path: packages/*.deb
+          if-no-files-found: error
+
+      - name: Publicar en Release (solo si subes un tag v*)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packages/*.deb
