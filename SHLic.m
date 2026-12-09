@@ -1,4 +1,4 @@
-﻿//
+//
 //  GELic.m
 //  Global External - módulo de licencias (implementación)
 //
@@ -15,7 +15,7 @@
 //   · No hay dos pantallas peleándose: este módulo es la ÚNICA puerta.
 //
 
-#import "GELic.h"
+#import "SHLic.h"
 
 // ---------------------------------------------------------------------------
 // Ajustes
