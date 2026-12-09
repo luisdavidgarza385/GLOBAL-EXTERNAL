@@ -1,4 +1,4 @@
-﻿//
+//
 //  GELic.h
 //  Global External - módulo de licencias unificado
 //
@@ -42,7 +42,7 @@ typedef NS_ENUM(NSInteger, GELicStatus) {
 + (instancetype)shared;
 @property (nonatomic, copy, readonly) NSString *hwid;
 @property (nonatomic, copy, readonly) NSString *savedKey;
-@property (nonatomic, copy, readonly) NSDate   *savedAt;
+@property (nonatomic, strong, readonly) NSDate   *savedAt;
 - (void)saveKey:(NSString *)key;
 - (void)clearKey;
 @end
