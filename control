@@ -1,0 +1,9 @@
+Package: com.globalexternal.lic
+Name: Global External
+Version: 1.0
+Architecture: iphoneos-arm64
+Description: Global External - License Gate
+Maintainer: Global External
+Author: Global External
+Section: Tweaks
+Depends: mobilesubstrate
